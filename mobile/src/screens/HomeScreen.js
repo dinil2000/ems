@@ -34,6 +34,7 @@ import {
   syncAlarmState,
   scheduleDailyShiftAlarms,
 } from '../utils/shiftAlarmManager';
+import BackgroundPermissionModal from '../components/BackgroundPermissionModal';
 
 export default function HomeScreen({ user, onLogout, onNavigate }) {
   const [clockTime, setClockTime] = useState(new Date().toLocaleTimeString());
@@ -47,6 +48,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
   const [autoPunchEnabled, setAutoPunchEnabled] = useState(true);
   const [autoPunchMessage, setAutoPunchMessage] = useState('');
   const [hasBgPermission, setHasBgPermission] = useState(true);
+  const [isPermModalVisible, setIsPermModalVisible] = useState(false);
 
   // Shift & Alarm Manager state
   const [activeShift, setActiveShiftState] = useState(SHIFT_PRESETS[0]);
@@ -58,9 +60,14 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
 
   const checkBgPermission = async () => {
     try {
-      const { status } = await Location.getBackgroundPermissionsAsync();
-      setHasBgPermission(status === 'granted');
-    } catch (e) {}
+      const fg = await Location.getForegroundPermissionsAsync().catch(() => ({ status: 'undetermined' }));
+      const bg = await Location.getBackgroundPermissionsAsync().catch(() => ({ status: 'undetermined' }));
+      const isGranted = bg.status === 'granted' && fg.status === 'granted';
+      setHasBgPermission(isGranted);
+      return isGranted;
+    } catch (e) {
+      return false;
+    }
   };
 
   const requestBatteryOptimization = async () => {
@@ -84,19 +91,8 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     }
   };
 
-  const requestBgPerm = async () => {
-    try {
-      const res = await requestAndStartGeofenceTracking();
-      if (res.success) {
-        setHasBgPermission(true);
-        await requestBatteryOptimization();
-        Alert.alert('Background Location Enabled', 'Automated Punch In/Out will now run automatically in the background even when app is closed!');
-      } else {
-        Alert.alert('Location Permission Required', res.message || 'Please enable "Allow all the time" in Android Location settings.');
-      }
-    } catch (e) {
-      Alert.alert('Error', e.message);
-    }
+  const requestBgPerm = () => {
+    setIsPermModalVisible(true);
   };
 
   // Clock & Automatic Shift Evaluation tick (Runs every second)
@@ -144,12 +140,20 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     updateShift();
   }, [attendance]);
 
-  // Initial geofence initialization (Mount only)
+  // Initial geofence initialization & automatic install permission check (Mount only)
   useEffect(() => {
     const init = async () => {
       try {
-        checkBgPermission();
-        await setupGeofenceTracking().catch(() => {});
+        const isGranted = await checkBgPermission();
+        if (!isGranted) {
+          // Fresh install or missing permissions: automatically pop up permission onboarding modal
+          setTimeout(() => {
+            setIsPermModalVisible(true);
+          }, 800);
+        } else {
+          await setupGeofenceTracking().catch(() => {});
+          await scheduleDailyShiftAlarms().catch(() => {});
+        }
       } catch (e) {}
     };
     init();
@@ -671,7 +675,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           <Text style={styles.rulesNoteText}>
             ⏱ Working Hours = 7h 30m (30m lunch deducted) • OT after 8h 30m presence (30m grace) • Billing Cycle: 26th-25th
           </Text>
-          <TouchableOpacity onPress={requestBatteryOptimization} style={{ marginTop: 6, alignItems: 'center' }}>
+          <TouchableOpacity onPress={() => setIsPermModalVisible(true)} style={{ marginTop: 6, alignItems: 'center' }}>
             <Text style={{ fontSize: 10, color: '#38bdf8', fontWeight: '700' }}>
               ⚙️ Tap to Enable 24/7 Background Running ("Allow Background Power")
             </Text>
@@ -789,6 +793,16 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           <Text style={styles.emptyNote}>No attendance punch logs recorded yet.</Text>
         )}
       </View>
+
+      {/* 24/7 Background Attendance & Power Permissions Onboarding Modal */}
+      <BackgroundPermissionModal
+        visible={isPermModalVisible}
+        onClose={() => setIsPermModalVisible(false)}
+        onPermissionsGranted={() => {
+          setHasBgPermission(true);
+          checkBgPermission();
+        }}
+      />
     </ScrollView>
   );
 }
