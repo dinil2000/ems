@@ -75,12 +75,22 @@ def configure_android():
                 <action android:name="android.intent.action.REBOOT" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
             """
             manifest = manifest.replace('</application>', receiver_notif + '\n    </application>')
             print("✅ NotificationsService (exported=true) added to AndroidManifest.xml")
+
+        # Ensure LocationTaskService has foregroundServiceType="location" for Android 14
+        if 'LocationTaskService' not in manifest:
+            service_location = """
+        <service
+            android:name="expo.modules.location.services.LocationTaskService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+            """
+            manifest = manifest.replace('</application>', service_location + '\n    </application>')
+            print("✅ LocationTaskService (foregroundServiceType=location) added to AndroidManifest.xml")
 
         with open(manifest_path, 'w', encoding='utf-8') as f:
             f.write(manifest)

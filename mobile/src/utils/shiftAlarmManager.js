@@ -210,15 +210,14 @@ export const ensureBackgroundLocationRunning = async () => {
       console.log('🚀 [24/7 Attendance Engine] Starting Persistent Background Location Service');
       await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
         accuracy: Location.Accuracy.Balanced,
-        timeInterval: 30000,      // check every 30 seconds
-        distanceInterval: 15,      // or 15m movement
-        deferredUpdatesInterval: 30000,
+        timeInterval: 15000,      // check every 15 seconds
+        distanceInterval: 10,     // or 10m movement
         pausesUpdatesAutomatically: false,
-        showsBackgroundLocationIndicator: false,
+        showsBackgroundLocationIndicator: true,
         activityType: Location.ActivityType.OtherNavigation,
         foregroundService: {
-          notificationTitle: '📍 Keltron EMS: Automated Attendance Active',
-          notificationBody: '24/7 factory geofence monitoring & shift timer active.',
+          notificationTitle: '📍 Keltron EMS • 24/7 Auto-Punch Active',
+          notificationBody: 'Plant 500m geofence & shift timer running.',
           notificationColor: '#0284c7',
           killServiceOnDestroy: false,
         },

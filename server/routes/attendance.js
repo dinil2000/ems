@@ -124,6 +124,20 @@ router.post('/punch-in', async (req, res) => {
       $or: [{ punchOut: { $exists: false } }, { punchOut: null }]
     }).sort({ createdAt: -1 });
 
+    // Race-condition guard: Prevent duplicate punch-in within 60 seconds
+    const recentDuplicate = await Attendance.findOne({
+      employeeId: employee._id,
+      createdAt: { $gte: new Date(now.getTime() - 60 * 1000) }
+    }).sort({ createdAt: -1 });
+
+    if (recentDuplicate) {
+      return res.status(200).json({
+        message: 'Punch-In already recorded moments ago.',
+        attendance: recentDuplicate,
+        isLate: recentDuplicate.isLate
+      });
+    }
+
     if (activeRecord) {
       const activePunchIn = new Date(activeRecord.punchIn);
       const hoursSincePunchIn = (now.getTime() - activePunchIn.getTime()) / (1000 * 60 * 60);
@@ -523,7 +537,7 @@ router.put('/:id/overtime', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { overtimeHours, totalHours, punchIn, punchOut } = req.body;
+    const { overtimeHours, totalHours, punchIn, punchOut, status, supervisorApproved } = req.body;
 
     const record = await Attendance.findById(id);
     if (!record) {
@@ -541,6 +555,15 @@ router.put('/:id', async (req, res) => {
     }
     if (punchOut) {
       record.punchOut = new Date(punchOut);
+      if (record.status === 'In Progress' && !status) {
+        record.status = (record.isLate && !record.supervisorApproved) ? 'Pending Late Approval' : 'Present';
+      }
+    }
+    if (status !== undefined) {
+      record.status = status;
+    }
+    if (supervisorApproved !== undefined) {
+      record.supervisorApproved = Boolean(supervisorApproved);
     }
 
     await record.save();

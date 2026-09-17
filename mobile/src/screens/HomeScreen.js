@@ -298,6 +298,13 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
   };
 
   const handleAutoPunchIn = async (lat, lng) => {
+    if (isPunchingInProgressRef.current) return;
+    const now = Date.now();
+    if (lastPunchTypeRef.current === 'IN' && (now - lastPunchTimeRef.current < 60000)) return;
+    isPunchingInProgressRef.current = true;
+    lastPunchTimeRef.current = now;
+    lastPunchTypeRef.current = 'IN';
+
     try {
       const urls = await getApiUrlList();
       for (const url of urls) {
@@ -311,8 +318,6 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           }, { timeout: 6000 });
           if (res.data) {
             const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            lastPunchTypeRef.current = 'IN';
-            lastPunchTimeRef.current = Date.now();
             await AsyncStorage.multiSet([
               ['ems_last_auto_action', 'IN'],
               ['ems_last_auto_time', String(Date.now())],
@@ -328,10 +333,20 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           }
         } catch (e) {}
       }
-    } catch (e) {}
+    } catch (e) {
+    } finally {
+      isPunchingInProgressRef.current = false;
+    }
   };
 
   const handleAutoPunchOut = async (lat, lng) => {
+    if (isPunchingInProgressRef.current) return;
+    const now = Date.now();
+    if (lastPunchTypeRef.current === 'OUT' && (now - lastPunchTimeRef.current < 60000)) return;
+    isPunchingInProgressRef.current = true;
+    lastPunchTimeRef.current = now;
+    lastPunchTypeRef.current = 'OUT';
+
     try {
       const urls = await getApiUrlList();
       for (const url of urls) {
@@ -345,8 +360,6 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           }, { timeout: 6000 });
           if (res.data) {
             const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            lastPunchTypeRef.current = 'OUT';
-            lastPunchTimeRef.current = Date.now();
             await AsyncStorage.multiSet([
               ['ems_last_auto_action', 'OUT'],
               ['ems_last_auto_time', String(Date.now())],
@@ -362,7 +375,10 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           }
         } catch (e) {}
       }
-    } catch (e) {}
+    } catch (e) {
+    } finally {
+      isPunchingInProgressRef.current = false;
+    }
   };
 
   const handlePunchIn = async () => {

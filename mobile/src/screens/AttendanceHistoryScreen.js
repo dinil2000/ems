@@ -571,7 +571,7 @@ export default function AttendanceHistoryScreen({ user, onBack }) {
                 </View>
 
                 <View style={styles.locationTag}>
-                  <Text style={styles.locationText}>📍 Keltron Kannur Plant (300m Geofence Verified)</Text>
+                  <Text style={styles.locationText}>📍 Keltron Kannur Plant (500m Geofence Verified)</Text>
                 </View>
 
                 {/* Action Buttons: Edit OT & Delete */}

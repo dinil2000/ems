@@ -326,12 +326,65 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
   }
 });
 
+// ════════════════════════════════════════════════════════════════════════
+// TASK 3: Background Notification & Shift Alarm Wake-Up Engine
+// Automatically wakes up app 30 mins before shift (06:30, 08:00, 14:30, 22:30)
+// Starts persistent location tracking & traces GPS for automated punch-in
+// ════════════════════════════════════════════════════════════════════════
+export const BACKGROUND_NOTIFICATION_TASK = 'KELTRON_BACKGROUND_NOTIFICATION_TASK';
+
+TaskManager.defineTask(BACKGROUND_NOTIFICATION_TASK, async ({ data, error, executionInfo }) => {
+  if (error) {
+    console.error('[Alarm Notification Task] Error:', error.message);
+    return;
+  }
+  try {
+    console.log('⏰ [Alarm Notification Task] Shift alarm fired in background! Waking up tracking...');
+
+    // 1. Immediately wake up and ensure 24/7 persistent background location service is running
+    await ensureBackgroundLocationRunning().catch(() => {});
+
+    // 2. Poll current GPS coordinates right now
+    const loc = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+    }).catch(() => null);
+
+    if (loc && loc.coords) {
+      const lat = loc.coords.latitude;
+      const lng = loc.coords.longitude;
+      const dist = calculateDistanceToKeltron(lat, lng);
+      console.log(`⏰ [Alarm Notification Task] Current distance to Keltron: ${dist}m`);
+
+      // If user is already within 500m plant boundary, trigger punch in!
+      if (dist <= KELTRON_KANNUR_GEOFENCE.radius) {
+        await performBackgroundAutoPunch(true, lat, lng);
+      } else if (dist >= (KELTRON_KANNUR_GEOFENCE.exitRadius || 650)) {
+        // If outside during shift end window, check if punch out needed
+        await performBackgroundAutoPunch(false, lat, lng);
+      }
+    }
+  } catch (err) {
+    console.error('[Alarm Notification Task] Execution error:', err.message);
+  }
+});
+
+// Register with expo-notifications
+try {
+  Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK).catch((e) => {
+    console.log('[Alarm Notification Task] Register notice:', e.message);
+  });
+} catch (e) {}
+
 // ── Start All Background Services with 24/7 Foreground Engine ───────────
 // Non-blocking & crash-proof on app launch (checks without throwing native exceptions)
 export const setupGeofenceTracking = async () => {
   try {
     await setupNotificationChannel();
     await scheduleDailyShiftAlarms().catch(() => {});
+
+    try {
+      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
+    } catch (e) {}
 
     // Safely check without popping modal dialogs during initial app startup
     const fg = await Location.getForegroundPermissionsAsync().catch(() => ({ status: 'undetermined' }));
