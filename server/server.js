@@ -92,6 +92,11 @@ app.use('/api/payroll', require('./routes/payroll'));
 app.use('/api/maintenance', require('./routes/maintenance'));
 app.use('/api/machine-logs', require('./routes/machineLogs'));
 
+// OpenAPI Specification for ChatGPT & AI Actions
+app.get(['/api/openapi.json', '/openapi.json'], (req, res) => {
+  res.json(require('./openapi.json'));
+});
+
 // System Health & Info Endpoint
 app.get('/api/health', (req, res) => {
   res.json({
