@@ -12,47 +12,10 @@ import {
   Modal,
 } from 'react-native';
 import Svg, { Circle, G, Text as SvgText } from 'react-native-svg';
-import axios from 'axios';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPut, apiDelete } from '../config/api';
+import { SHIFT_CONFIG, generateBillingCycles, calculateShiftStats } from '../utils/shiftUtils';
+import { formatDate, formatTime } from '../utils/dateUtils';
 
-const SHIFT_CONFIG = {
-  shift1: {
-    id: 'shift1',
-    name: 'Shift 1 (1st Shift)',
-    timeRange: '07:00 AM – 03:00 PM',
-    code: '07:00',
-    color: '#f59e0b', // Amber/Gold
-    bgLight: 'rgba(245, 158, 11, 0.15)',
-    border: '#f59e0b'
-  },
-  shift2: {
-    id: 'shift2',
-    name: 'Shift 2 (2nd Shift)',
-    timeRange: '03:00 PM – 11:00 PM',
-    code: '15:00',
-    color: '#38bdf8', // Sky Blue
-    bgLight: 'rgba(56, 189, 248, 0.15)',
-    border: '#38bdf8'
-  },
-  shift3: {
-    id: 'shift3',
-    name: 'Shift 3 (Night Shift)',
-    timeRange: '11:00 PM – 07:00 AM',
-    code: '23:00',
-    color: '#c084fc', // Purple
-    bgLight: 'rgba(192, 132, 252, 0.15)',
-    border: '#c084fc'
-  },
-  general: {
-    id: 'general',
-    name: 'General Shift',
-    timeRange: '08:30 AM – 04:30 PM',
-    code: '08:30',
-    color: '#34d399', // Emerald Green
-    bgLight: 'rgba(52, 211, 153, 0.15)',
-    border: '#34d399'
-  }
-};
 
 export default function AttendanceHistoryScreen({ user, onBack }) {
   const [records, setRecords] = useState([]);
@@ -67,15 +30,9 @@ export default function AttendanceHistoryScreen({ user, onBack }) {
     setLoading(true);
     try {
       const targetToken = searchToken || user?.employeeToken || '8709';
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/attendance/employee/${targetToken}`, { timeout: 6000 });
-          if (res.data) {
-            setRecords(res.data);
-          }
-          break;
-        } catch (e) {}
+      const res = await apiGet(`/attendance/employee/${targetToken}`, { timeout: 6000 });
+      if (res.data) {
+        setRecords(res.data);
       }
     } catch (err) {
       console.error('History fetch error:', err);
@@ -105,23 +62,11 @@ export default function AttendanceHistoryScreen({ user, onBack }) {
           style: 'destructive',
           onPress: async () => {
             try {
-               const urls = await getApiUrlList();
-              let deleted = false;
-              for (const url of urls) {
-                try {
-                  await axios.delete(`${url}/attendance/${id}`, { timeout: 6000 });
-                  deleted = true;
-                  break;
-                } catch (e) {}
-              }
-              if (deleted) {
-                setRecords(prev => prev.filter(r => r._id !== id));
-                Alert.alert('Deleted', 'Attendance punch record has been removed.');
-              } else {
-                Alert.alert('Error', 'Unable to delete attendance record.');
-              }
+              await apiDelete(`/attendance/${id}`, { timeout: 6000 });
+              setRecords(prev => prev.filter(r => r._id !== id));
+              Alert.alert('Deleted', 'Attendance punch record has been removed.');
             } catch (err) {
-              Alert.alert('Error', err.message);
+              Alert.alert('Error', err.message || 'Unable to delete attendance record.');
             }
           }
         }
@@ -148,92 +93,22 @@ export default function AttendanceHistoryScreen({ user, onBack }) {
 
     setSavingOt(true);
     try {
-      const urls = await getApiUrlList();
-      let updated = false;
-      for (const url of urls) {
-        try {
-          await axios.put(`${url}/attendance/${editingRecord._id}/overtime`, {
-            overtimeHours: parsedOt
-          }, { timeout: 6000 });
-          updated = true;
-          break;
-        } catch (e) {}
-      }
+      await apiPut(`/attendance/${editingRecord._id}/overtime`, {
+        overtimeHours: parsedOt
+      }, { timeout: 6000 });
 
-      if (updated) {
-        setRecords(prev => prev.map(r => r._id === editingRecord._id ? { ...r, overtimeHours: parsedOt } : r));
-        setEditingRecord(null);
-        Alert.alert('Success', `Overtime updated to ${parsedOt} hrs.`);
-      } else {
-        Alert.alert('Error', 'Unable to update Overtime hours.');
-      }
+      setRecords(prev => prev.map(r => r._id === editingRecord._id ? { ...r, overtimeHours: parsedOt } : r));
+      setEditingRecord(null);
+      Alert.alert('Success', `Overtime updated to ${parsedOt} hrs.`);
     } catch (err) {
-      Alert.alert('Error', err.message);
+      Alert.alert('Error', err.message || 'Unable to update Overtime hours.');
     } finally {
       setSavingOt(false);
     }
   };
 
   // ── Compute Standard Monthly Billing Cycles (26th to 25th) ───────────────
-  const billingCycles = useMemo(() => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
-
-    const cycles = [];
-
-    let baseMonth = currentMonth;
-    let baseYear = currentYear;
-    if (now.getDate() < 26) {
-      baseMonth -= 1;
-      if (baseMonth < 0) {
-        baseMonth = 11;
-        baseYear -= 1;
-      }
-    }
-
-    for (let i = 0; i < 4; i++) {
-      let startM = baseMonth - i;
-      let startY = baseYear;
-      while (startM < 0) {
-        startM += 12;
-        startY -= 1;
-      }
-
-      let endM = startM + 1;
-      let endY = startY;
-      if (endM > 11) {
-        endM = 0;
-        endY += 1;
-      }
-
-      const startDate = new Date(startY, startM, 26, 0, 0, 0);
-      const endDate = new Date(endY, endM, 25, 23, 59, 59);
-
-      const startMonthName = startDate.toLocaleDateString('en-US', { month: 'short' });
-      const endMonthName = endDate.toLocaleDateString('en-US', { month: 'short' });
-
-      const label = i === 0
-        ? `Current (${startMonthName} 26 – ${endMonthName} 25)`
-        : `${startMonthName} 26 – ${endMonthName} 25`;
-
-      cycles.push({
-        id: i === 0 ? 'current' : `cycle_${startY}_${startM}`,
-        label,
-        startDate,
-        endDate,
-      });
-    }
-
-    cycles.push({
-      id: 'all',
-      label: 'All History',
-      startDate: new Date(2020, 0, 1),
-      endDate: new Date(2030, 11, 31),
-    });
-
-    return cycles;
-  }, []);
+  const billingCycles = useMemo(() => generateBillingCycles(4), []);
 
   const activeCycle = billingCycles.find(c => c.id === selectedCycleId) || billingCycles[0];
 
@@ -249,54 +124,8 @@ export default function AttendanceHistoryScreen({ user, onBack }) {
   }, [records, selectedCycleId, activeCycle]);
 
   // ── Shift Distribution & Percentage Calculations ─────────────────────────
-  const shiftStats = useMemo(() => {
-    let s1 = 0, s2 = 0, s3 = 0, gen = 0;
-    let s1Hours = 0, s2Hours = 0, s3Hours = 0, genHours = 0;
-    let totalWorkHours = 0;
-    let totalOTHours = 0;
-    let onTimeCount = 0;
+  const shiftStats = useMemo(() => calculateShiftStats(filteredRecords), [filteredRecords]);
 
-    filteredRecords.forEach(r => {
-      const st = r.shiftStartTime || '';
-      const wHrs = parseFloat(r.totalHours || (r.punchIn ? 7.5 : 0));
-      const ot = parseFloat(r.overtimeHours || 0);
-
-      totalWorkHours += wHrs;
-      totalOTHours += ot;
-
-      if (!r.isLate) onTimeCount++;
-
-      if (st === '07:00' || st.includes('Shift 1') || st.includes('1st')) {
-        s1++;
-        s1Hours += wHrs;
-      } else if (st === '15:00' || st.includes('Shift 2') || st.includes('2nd')) {
-        s2++;
-        s2Hours += wHrs;
-      } else if (st === '23:00' || st.includes('Shift 3') || st.includes('3rd') || st.includes('Night')) {
-        s3++;
-        s3Hours += wHrs;
-      } else {
-        gen++;
-        genHours += wHrs;
-      }
-    });
-
-    const totalShifts = filteredRecords.length;
-    const computePct = (count) => (totalShifts > 0 ? parseFloat(((count / totalShifts) * 100).toFixed(1)) : 0);
-
-    const baseShifts = [
-      { ...SHIFT_CONFIG.shift1, count: s1, percentage: computePct(s1), hours: parseFloat(s1Hours.toFixed(1)) },
-      { ...SHIFT_CONFIG.shift2, count: s2, percentage: computePct(s2), hours: parseFloat(s2Hours.toFixed(1)) },
-      { ...SHIFT_CONFIG.shift3, count: s3, percentage: computePct(s3), hours: parseFloat(s3Hours.toFixed(1)) },
-      { ...SHIFT_CONFIG.general, count: gen, percentage: computePct(gen), hours: parseFloat(genHours.toFixed(1)) }
-    ];
-
-    let acc = 0;
-    const shifts = baseShifts.map(s => {
-      const offset = acc;
-      acc += s.percentage;
-      return { ...s, offset };
-    });
 
     return {
       totalShifts,
@@ -514,14 +343,10 @@ export default function AttendanceHistoryScreen({ user, onBack }) {
           <ActivityIndicator size="large" color="#38bdf8" style={{ marginTop: 40 }} />
         ) : filteredRecords.length > 0 ? (
           filteredRecords.map((att) => {
-            const dateStr = new Date(att.date).toLocaleDateString('en-IN', {
-              weekday: 'short',
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric'
-            });
-            const punchInStr = att.punchIn ? new Date(att.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'N/A';
-            const punchOutStr = att.punchOut ? new Date(att.punchOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'N/A';
+            const dateStr = formatDate(att.date);
+            const punchInStr = att.punchIn ? formatTime(att.punchIn) : 'N/A';
+            const punchOutStr = att.punchOut ? formatTime(att.punchOut) : 'N/A';
+
 
             return (
               <View key={att._id} style={styles.logCard}>

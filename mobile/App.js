@@ -6,7 +6,6 @@ import { checkForUpdate, openUpdateDownload, getInstalledVersion } from './src/u
 
 // Ensure TaskManager background tasks are defined globally at root level
 import './src/utils/geofence';
-import { setupGeofenceTracking } from './src/utils/geofence';
 
 import LoginScreen from './src/screens/LoginScreen';
 import HomeScreen from './src/screens/HomeScreen';
@@ -62,12 +61,7 @@ export default function App() {
   const [updateInfo, setUpdateInfo] = useState(null); // { isUpdateAvailable, latestVersion, ... }
   const [updateDismissed, setUpdateDismissed] = useState(false);
 
-  // Initialize background geofencing & persistent location service
-  useEffect(() => {
-    setupGeofenceTracking().catch(e => console.log('Geofence auto-init:', e.message));
-  }, []);
-
-  // ── Check for app updates on launch ──
+  // ── Check for app updates on launch (delayed to not block startup) ──
   useEffect(() => {
     const doUpdateCheck = async () => {
       try {
@@ -79,8 +73,8 @@ export default function App() {
         console.log('Update check failed silently:', e.message);
       }
     };
-    // Delay update check by 3 seconds to not block app startup
-    const timer = setTimeout(doUpdateCheck, 3000);
+    // Delay update check by 6 seconds to ensure ultra-smooth app startup
+    const timer = setTimeout(doUpdateCheck, 6000);
     return () => clearTimeout(timer);
   }, []);
 

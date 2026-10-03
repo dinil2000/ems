@@ -14,10 +14,11 @@ import {
   Modal,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import axios from 'axios';
 import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
 import * as IntentLauncher from 'expo-intent-launcher';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPost, apiDelete } from '../config/api';
+import { formatDate, formatTime } from '../utils/dateUtils';
 import {
   KELTRON_KANNUR_GEOFENCE,
   calculateDistanceToKeltron,
@@ -36,8 +37,19 @@ import {
 } from '../utils/shiftAlarmManager';
 import BackgroundPermissionModal from '../components/BackgroundPermissionModal';
 
+// Memoized DigitalClock prevents full HomeScreen re-renders every second
+const DigitalClock = React.memo(() => {
+  const [timeStr, setTimeStr] = useState(() => new Date().toLocaleTimeString());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTimeStr(new Date().toLocaleTimeString());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <Text style={styles.clockTime}>{timeStr}</Text>;
+});
+
 export default function HomeScreen({ user, onLogout, onNavigate }) {
-  const [clockTime, setClockTime] = useState(new Date().toLocaleTimeString());
   const [attendance, setAttendance] = useState(null);
   const [recentRecords, setRecentRecords] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -95,13 +107,11 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     setIsPermModalVisible(true);
   };
 
-  // Clock & Automatic Shift Evaluation tick (Runs every second)
+  // Automatic Shift Evaluation tick (Runs every 30s instead of 1s to maintain silky smooth 60 FPS)
   useEffect(() => {
-    const timer = setInterval(() => {
+    const updateShiftEval = () => {
       try {
         const now = new Date();
-        setClockTime(now.toLocaleTimeString());
-
         const punchInTime = attendance?.punchIn ? new Date(attendance.punchIn).getTime() : 0;
         const isSessionRecent = (now.getTime() - punchInTime) < 16 * 60 * 60 * 1000;
         const isCurrentlyOnShift = Boolean(isSessionRecent && attendance?.punchIn && !attendance?.punchOut);
@@ -118,14 +128,17 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           detectedShift = detectShiftFromTime(now);
         }
 
-        setActiveShiftState(detectedShift);
+        setActiveShiftState((prev) => (prev?.id === detectedShift?.id ? prev : detectedShift));
         if (typeof evaluateShiftWindow === 'function') {
           setShiftEvaluation(evaluateShiftWindow(detectedShift, !!isCurrentlyOnShift, now));
         }
       } catch (err) {
-        console.warn('Clock & shift evaluation tick warning:', err.message);
+        console.warn('Shift evaluation tick warning:', err.message);
       }
-    }, 1000);
+    };
+
+    updateShiftEval();
+    const timer = setInterval(updateShiftEval, 30000);
     return () => clearInterval(timer);
   }, [attendance]);
 
@@ -134,7 +147,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     const updateShift = async () => {
       try {
         const currentShift = await getActiveShift(new Date(), attendance).catch(() => SHIFT_PRESETS[0]);
-        setActiveShiftState(currentShift);
+        setActiveShiftState((prev) => (prev?.id === currentShift?.id ? prev : currentShift));
       } catch (e) {}
     };
     updateShift();
@@ -151,13 +164,45 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
             setIsPermModalVisible(true);
           }, 800);
         } else {
+          // setupGeofenceTracking also coordinates daily alarms with internal guard
           await setupGeofenceTracking().catch(() => {});
-          await scheduleDailyShiftAlarms().catch(() => {});
         }
       } catch (e) {}
     };
     init();
   }, []);
+
+  // Handle user tapping on shift reminder notifications (immediate GPS check & status refresh)
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener(async (response) => {
+      try {
+        console.log('🔔 [HomeScreen] Notification tapped:', response?.notification?.request?.identifier);
+        await fetchStatus();
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).catch(() => null);
+        if (loc?.coords) {
+          const lat = loc.coords.latitude;
+          const lng = loc.coords.longitude;
+          const dist = calculateDistanceToKeltron(lat, lng);
+          if (dist <= KELTRON_KANNUR_GEOFENCE.radius) {
+            const punchInTime = attendance?.punchIn ? new Date(attendance.punchIn).getTime() : 0;
+            const isSessionRecent = (Date.now() - punchInTime) < 16 * 60 * 60 * 1000;
+            const isPunchedIn = Boolean(isSessionRecent && attendance?.punchIn && !attendance?.punchOut);
+            if (!isPunchedIn) {
+              handleAutoPunchIn(lat, lng);
+            }
+          }
+        }
+      } catch (e) {
+        console.log('Notification response handler error:', e.message);
+      }
+    });
+
+    return () => {
+      try {
+        subscription.remove();
+      } catch (e) {}
+    };
+  }, [attendance]);
 
   // Live Location Watcher with Hysteresis & Accuracy Filtering
   useEffect(() => {
@@ -175,8 +220,8 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
         subscriber = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
-            timeInterval: 10000,
-            distanceInterval: 15,
+            timeInterval: 15000,
+            distanceInterval: 20,
           },
           (loc) => {
             try {
@@ -187,22 +232,25 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
 
               const lat = loc.coords.latitude;
               const lng = loc.coords.longitude;
-              setUserLocation({ latitude: lat, longitude: lng });
+              setUserLocation((prev) => {
+                if (prev && Math.abs(prev.latitude - lat) < 0.0001 && Math.abs(prev.longitude - lng) < 0.0001) {
+                  return prev;
+                }
+                return { latitude: lat, longitude: lng };
+              });
 
               const dist = calculateDistanceToKeltron(lat, lng);
-              setDistanceMeters(dist);
+              setDistanceMeters((prev) => (prev !== null && Math.abs(prev - dist) < 5 ? prev : dist));
 
               const isInside500m = dist <= KELTRON_KANNUR_GEOFENCE.radius;
               const isOutside650m = dist >= (KELTRON_KANNUR_GEOFENCE.exitRadius || 650);
 
-              if (isInside500m) {
-                setLocationStatus(`📍 Inside 500m Plant Boundary (${dist}m)`);
-                outsideCounter = 0;
-              } else if (isOutside650m) {
-                setLocationStatus(`📍 Outside Plant Perimeter (${dist}m)`);
-              } else {
-                setLocationStatus(`📍 Buffer Zone (${dist}m from Plant)`);
-              }
+              const nextStatus = isInside500m
+                ? `📍 Inside 500m Plant Boundary (${dist}m)`
+                : isOutside650m
+                ? `📍 Outside Plant Perimeter (${dist}m)`
+                : `📍 Buffer Zone (${dist}m from Plant)`;
+              setLocationStatus((prev) => (prev === nextStatus ? prev : nextStatus));
 
               const now = Date.now();
               const timeSinceLastPunch = now - lastPunchTimeRef.current;
@@ -261,26 +309,20 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
 
   const fetchStatus = async () => {
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/attendance/employee/${user.employeeToken}?limit=5`, { timeout: 5000 });
-          if (res.data && res.data.length > 0) {
-            setRecentRecords(res.data.slice(0, 5));
-            const latest = res.data[0];
-            setAttendance(latest);
-            const nowTime = Date.now();
-            const punchInTime = latest.punchIn ? new Date(latest.punchIn).getTime() : 0;
-            const isSessionRecent = (nowTime - punchInTime) < 16 * 60 * 60 * 1000;
-            const isCurrentlyOnShift = Boolean(isSessionRecent && latest?.punchIn && !latest?.punchOut);
-            await syncAlarmState(!!isCurrentlyOnShift);
-          } else {
-            setAttendance(null);
-            setRecentRecords([]);
-            await syncAlarmState(false);
-          }
-          break;
-        } catch (e) {}
+      const res = await apiGet(`/attendance/employee/${user.employeeToken}?limit=5`);
+      if (res && res.data && res.data.length > 0) {
+        setRecentRecords(res.data.slice(0, 5));
+        const latest = res.data[0];
+        setAttendance(latest);
+        const nowTime = Date.now();
+        const punchInTime = latest.punchIn ? new Date(latest.punchIn).getTime() : 0;
+        const isSessionRecent = (nowTime - punchInTime) < 16 * 60 * 60 * 1000;
+        const isCurrentlyOnShift = Boolean(isSessionRecent && latest?.punchIn && !latest?.punchOut);
+        await syncAlarmState(!!isCurrentlyOnShift);
+      } else {
+        setAttendance(null);
+        setRecentRecords([]);
+        await syncAlarmState(false);
       }
     } catch (err) {
       console.error('Error fetching attendance status:', err);
@@ -306,32 +348,26 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     lastPunchTypeRef.current = 'IN';
 
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.post(`${url}/attendance/punch-in`, {
-            tokenNo: user.employeeToken,
-            latitude: lat || KELTRON_KANNUR_GEOFENCE.latitude,
-            longitude: lng || KELTRON_KANNUR_GEOFENCE.longitude,
-            isGeofencedAutoPunch: true,
-            locationName: 'Keltron Kannur Plant (Inside 500m Geofence)'
-          }, { timeout: 6000 });
-          if (res.data) {
-            const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            await AsyncStorage.multiSet([
-              ['ems_last_auto_action', 'IN'],
-              ['ems_last_auto_time', String(Date.now())],
-              ['ems_is_on_shift', 'true'],
-            ]);
-            await sendAutoPunchNotification(
-              '🟢 Auto Punched In (500m Plant Zone)',
-              `Token #${user.employeeToken} automatically punched in at ${timeStr} upon entering Keltron Kannur Plant.`
-            );
-            await syncAlarmState(true);
-            await fetchStatus();
-            break;
-          }
-        } catch (e) {}
+      const res = await apiPost('/attendance/punch-in', {
+        tokenNo: user.employeeToken,
+        latitude: lat || KELTRON_KANNUR_GEOFENCE.latitude,
+        longitude: lng || KELTRON_KANNUR_GEOFENCE.longitude,
+        isGeofencedAutoPunch: true,
+        locationName: 'Keltron Kannur Plant (Inside 500m Geofence)'
+      });
+      if (res && res.data) {
+        const timeStr = formatTime(new Date()) || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        await AsyncStorage.multiSet([
+          ['ems_last_auto_action', 'IN'],
+          ['ems_last_auto_time', String(Date.now())],
+          ['ems_is_on_shift', 'true'],
+        ]);
+        await sendAutoPunchNotification(
+          '🟢 Auto Punched In (500m Plant Zone)',
+          `Token #${user.employeeToken} automatically punched in at ${timeStr} upon entering Keltron Kannur Plant.`
+        );
+        await syncAlarmState(true);
+        await fetchStatus();
       }
     } catch (e) {
     } finally {
@@ -348,32 +384,26 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     lastPunchTypeRef.current = 'OUT';
 
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.post(`${url}/attendance/punch-out`, {
-            tokenNo: user.employeeToken,
-            latitude: lat || KELTRON_KANNUR_GEOFENCE.latitude,
-            longitude: lng || KELTRON_KANNUR_GEOFENCE.longitude,
-            isGeofencedAutoPunch: true,
-            locationName: 'Keltron Kannur Plant (Exited 500m Geofence)'
-          }, { timeout: 6000 });
-          if (res.data) {
-            const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            await AsyncStorage.multiSet([
-              ['ems_last_auto_action', 'OUT'],
-              ['ems_last_auto_time', String(Date.now())],
-              ['ems_is_on_shift', 'false'],
-            ]);
-            await sendAutoPunchNotification(
-              '🔴 Auto Punched Out (Left 500m Zone)',
-              `Token #${user.employeeToken} automatically punched out at ${timeStr} upon leaving Keltron Kannur Plant.`
-            );
-            await syncAlarmState(false);
-            await fetchStatus();
-            break;
-          }
-        } catch (e) {}
+      const res = await apiPost('/attendance/punch-out', {
+        tokenNo: user.employeeToken,
+        latitude: lat || KELTRON_KANNUR_GEOFENCE.latitude,
+        longitude: lng || KELTRON_KANNUR_GEOFENCE.longitude,
+        isGeofencedAutoPunch: true,
+        locationName: 'Keltron Kannur Plant (Exited 500m Geofence)'
+      });
+      if (res && res.data) {
+        const timeStr = formatTime(new Date()) || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        await AsyncStorage.multiSet([
+          ['ems_last_auto_action', 'OUT'],
+          ['ems_last_auto_time', String(Date.now())],
+          ['ems_is_on_shift', 'false'],
+        ]);
+        await sendAutoPunchNotification(
+          '🔴 Auto Punched Out (Left 500m Zone)',
+          `Token #${user.employeeToken} automatically punched out at ${timeStr} upon leaving Keltron Kannur Plant.`
+        );
+        await syncAlarmState(false);
+        await fetchStatus();
       }
     } catch (e) {
     } finally {
@@ -388,23 +418,13 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     const isInside = distanceMeters !== null ? distanceMeters <= KELTRON_KANNUR_GEOFENCE.radius : true;
 
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      let lastErr = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/attendance/punch-in`, {
-            tokenNo: user.employeeToken,
-            latitude: lat,
-            longitude: lng,
-            isGeofencedAutoPunch: isInside,
-            locationName: isInside ? 'Keltron Kannur Plant (Inside 500m Geofence)' : `Mobile GPS (${distanceMeters || 0}m away)`
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {
-          lastErr = e.response?.data?.message || e.message;
-        }
-      }
+      const res = await apiPost('/attendance/punch-in', {
+        tokenNo: user.employeeToken,
+        latitude: lat,
+        longitude: lng,
+        isGeofencedAutoPunch: isInside,
+        locationName: isInside ? 'Keltron Kannur Plant (Inside 500m Geofence)' : `Mobile GPS (${distanceMeters || 0}m away)`
+      });
 
       if (res) {
         lastPunchTypeRef.current = 'IN';
@@ -414,11 +434,11 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           ['ems_last_auto_time', String(Date.now())],
           ['ems_is_on_shift', 'true'],
         ]);
-        Alert.alert('Punch In Success', res.data.message);
+        Alert.alert('Punch In Success', res.data?.message || 'Punched in successfully');
         await syncAlarmState(true);
         await fetchStatus();
       } else {
-        Alert.alert('Punch Failed', lastErr || 'Unable to connect to server.');
+        Alert.alert('Punch Failed', 'Unable to connect to server.');
       }
     } catch (err) {
       Alert.alert('Punch Failed', err.response?.data?.message || err.message);
@@ -434,23 +454,13 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     const isInside = distanceMeters !== null ? distanceMeters <= KELTRON_KANNUR_GEOFENCE.radius : true;
 
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      let lastErr = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/attendance/punch-out`, {
-            tokenNo: user.employeeToken,
-            latitude: lat,
-            longitude: lng,
-            isGeofencedAutoPunch: isInside,
-            locationName: isInside ? 'Keltron Kannur Plant (Inside 500m Geofence)' : `Mobile GPS (${distanceMeters || 0}m away)`
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {
-          lastErr = e.response?.data?.message || e.message;
-        }
-      }
+      const res = await apiPost('/attendance/punch-out', {
+        tokenNo: user.employeeToken,
+        latitude: lat,
+        longitude: lng,
+        isGeofencedAutoPunch: isInside,
+        locationName: isInside ? 'Keltron Kannur Plant (Inside 500m Geofence)' : `Mobile GPS (${distanceMeters || 0}m away)`
+      });
 
       if (res) {
         lastPunchTypeRef.current = 'OUT';
@@ -460,11 +470,11 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           ['ems_last_auto_time', String(Date.now())],
           ['ems_is_on_shift', 'false'],
         ]);
-        Alert.alert('Punch Out Success', res.data.message);
+        Alert.alert('Punch Out Success', res.data?.message || 'Punched out successfully');
         await syncAlarmState(false);
         await fetchStatus();
       } else {
-        Alert.alert('Punch Out Failed', lastErr || 'Unable to connect to server.');
+        Alert.alert('Punch Out Failed', 'Unable to connect to server.');
       }
     } catch (err) {
       Alert.alert('Punch Out Failed', err.response?.data?.message || err.message);
@@ -484,16 +494,8 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           style: 'destructive',
           onPress: async () => {
             try {
-              const urls = await getApiUrlList();
-              let deleted = false;
-              for (const url of urls) {
-                try {
-                  await axios.delete(`${url}/attendance/${id}`, { timeout: 6000 });
-                  deleted = true;
-                  break;
-                } catch (e) {}
-              }
-              if (deleted) {
+              const res = await apiDelete(`/attendance/${id}`);
+              if (res) {
                 lastPunchTypeRef.current = null;
                 lastPunchTimeRef.current = 0;
                 await AsyncStorage.multiRemove(['ems_last_auto_action', 'ems_last_auto_time']);
@@ -513,7 +515,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
 
   const handleCancelActivePunch = () => {
     if (!attendance || !attendance._id) return;
-    const punchTimeStr = attendance.punchIn ? new Date(attendance.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'today';
+    const punchTimeStr = attendance.punchIn ? (formatTime(attendance.punchIn) || 'today') : 'today';
     Alert.alert(
       'Cancel / Delete Active Punch-In',
       `Did you punch in accidentally at ${punchTimeStr}?\n\nThis will delete your active punch-in and reset your shift status to OFF SHIFT.`,
@@ -525,16 +527,8 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
           onPress: async () => {
             try {
               setLoading(true);
-              const urls = await getApiUrlList();
-              let deleted = false;
-              for (const url of urls) {
-                try {
-                  await axios.delete(`${url}/attendance/${attendance._id}`, { timeout: 6000 });
-                  deleted = true;
-                  break;
-                } catch (e) {}
-              }
-              if (deleted) {
+              const res = await apiDelete(`/attendance/${attendance._id}`);
+              if (res) {
                 await syncAlarmState(false);
                 await fetchStatus();
                 Alert.alert('Punch-In Removed', 'Your accidental punch-in has been deleted and shift status reset.');
@@ -634,7 +628,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
       {/* Digital Clock & 500m Automated Geofence Punch Widget */}
       <View style={styles.clockCard}>
         <Text style={styles.clockLabel}>MPP 500M AUTOMATED GEOFENCE PUNCHING</Text>
-        <Text style={styles.clockTime}>{clockTime}</Text>
+        <DigitalClock />
         <Text style={styles.dateLabel}>{new Date().toDateString()}</Text>
 
         {/* Live GPS Radar Bar (500m Radius) */}
@@ -773,12 +767,12 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
         <Text style={styles.historyTitle}>Recent Attendance & Overtime Logs</Text>
         {recentRecords.length > 0 ? (
           recentRecords.map((rec) => {
-            const dateStr = new Date(rec.date).toLocaleDateString('en-IN', {
+            const dateStr = formatDate(rec.date, {
               day: '2-digit',
               month: 'short'
             });
-            const inTime = rec.punchIn ? new Date(rec.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-';
-            const outTime = rec.punchOut ? new Date(rec.punchOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'On Shift';
+            const inTime = formatTime(rec.punchIn) || '-';
+            const outTime = rec.punchOut ? formatTime(rec.punchOut) : 'On Shift';
 
             return (
               <View key={rec._id} style={styles.logItem}>

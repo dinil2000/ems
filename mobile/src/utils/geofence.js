@@ -17,7 +17,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getApiUrlList } from '../config/api';
+import { getApiUrlList, apiCallWithFailover } from '../config/api';
 import {
   syncAlarmState,
   scheduleDailyShiftAlarms,
@@ -39,13 +39,56 @@ export const KELTRON_KANNUR_GEOFENCE = {
 export const GEOFENCE_TASK_NAME = 'KELTRON_KANNUR_AUTOMATED_PUNCH_GEOFENCE';
 export const NOTIFICATION_CHANNEL_ID = 'keltron_autopunch_alerts';
 
+// ── Dedicated Shift Alarm Background Wake-Up Handler ───────────────────────
+export const handleShiftAlarmWakeup = async (action) => {
+  try {
+    console.log(`⏰ [Alarm Wakeup Engine] Processing alarm action: ${action}`);
+    await ensureBackgroundLocationRunning().catch(() => {});
+
+    const isArrivalOrStart = action.includes('arrival') || action.includes('start') || action.includes('morning') || action.includes('afternoon');
+    const isEndOrGrace = action.includes('end') || action.includes('grace') || action.includes('evening') || action.includes('night');
+
+    const loc = await Promise.race([
+      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000)),
+    ]).catch(() => null);
+
+    if (loc && loc.coords) {
+      const lat = loc.coords.latitude;
+      const lng = loc.coords.longitude;
+      const dist = calculateDistanceToKeltron(lat, lng);
+      console.log(`⏰ [Alarm Wakeup Engine] Current distance to Keltron: ${dist}m`);
+
+      if (isArrivalOrStart && dist <= KELTRON_KANNUR_GEOFENCE.radius) {
+        console.log(`⚡ [Alarm Wakeup Engine] Inside plant (${dist}m) during arrival window -> Auto Punch-In`);
+        await performBackgroundAutoPunch(true, lat, lng);
+      } else if (isEndOrGrace && dist >= KELTRON_KANNUR_GEOFENCE.radius) {
+        console.log(`⚡ [Alarm Wakeup Engine] Outside plant (${dist}m) during departure window -> Auto Punch-Out`);
+        await performBackgroundAutoPunch(false, lat, lng);
+      }
+    }
+  } catch (err) {
+    console.log('[Alarm Wakeup Engine] Error:', err.message);
+  }
+};
+
 // ── Notification Presentation Handler ───────────────────────────────────
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async (notification) => {
+    try {
+      const action = notification?.request?.content?.data?.action;
+      if (action && typeof action === 'string') {
+        console.log(`⏰ [Alarm Handler] Shift alarm received: ${action}`);
+        handleShiftAlarmWakeup(action).catch(() => {});
+      }
+    } catch (e) {}
+
+    return {
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+    };
+  },
 });
 
 // ── Android Notification Channel (HIGH Importance + Lock Screen) ────────
@@ -103,35 +146,19 @@ export const calculateDistanceToKeltron = (lat, lng) => {
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 };
 
-// ── HTTP API Helper with Multi-URL Failover & Retry ──────────────────────
-const apiCallWithFailover = async (method, path, data = null) => {
-  const urls = await getApiUrlList();
-  let lastErr = null;
-
-  for (const baseUrl of urls) {
-    try {
-      const fullUrl = `${baseUrl}${path}`;
-      if (method.toUpperCase() === 'GET') {
-        const res = await axios.get(fullUrl, { timeout: 7000 });
-        if (res.data) return res;
-      } else {
-        const res = await axios.post(fullUrl, data, { timeout: 8000 });
-        if (res.data) return res;
-      }
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw lastErr || new Error('All backend endpoints failed to respond.');
-};
 
 // ── Core Background Auto-Punch Engine with Debouncing & Cooldown ────────
-export const performBackgroundAutoPunch = async (isPunchIn, lat, lng) => {
+export const performBackgroundAutoPunch = async (isPunchIn, lat, lng, isGeofenceExitEvent = false) => {
   try {
     const userStr = await AsyncStorage.getItem('ems_user');
     if (!userStr) return;
-    const user = JSON.parse(userStr);
-    const tokenNo = user.employeeToken;
+    let user;
+    try {
+      user = JSON.parse(userStr);
+    } catch (parseErr) {
+      return;
+    }
+    const tokenNo = user?.employeeToken;
     if (!tokenNo) return;
 
     const now = Date.now();
@@ -155,7 +182,7 @@ export const performBackgroundAutoPunch = async (isPunchIn, lat, lng) => {
     // Check live shift status from server
     let isCurrentlyOnShift = false;
     try {
-      const statusRes = await apiCallWithFailover('GET', `/attendance/employee/${tokenNo}`);
+      const statusRes = await apiCallWithFailover('GET', `/attendance/employee/${tokenNo}`, null, { timeout: 4000 });
       if (statusRes.data && statusRes.data.length > 0) {
         const latest = statusRes.data[0];
         const punchInTime = latest.punchIn ? new Date(latest.punchIn).getTime() : 0;
@@ -206,16 +233,17 @@ export const performBackgroundAutoPunch = async (isPunchIn, lat, lng) => {
         return; // already off-shift
       }
 
-      // CRITICAL DISTANCE CHECK: Never punch out if still within 650m perimeter!
-      if (lat && lng) {
+      // If triggered by a verified hardware Geofence Exit event, TRUST the OS exit event!
+      // If triggered by continuous location updates, verify distance is outside exit perimeter.
+      if (!isGeofenceExitEvent && lat && lng) {
         const dist = calculateDistanceToKeltron(lat, lng);
-        if (dist < (KELTRON_KANNUR_GEOFENCE.exitRadius || 650)) {
-          console.log(`[AUTO-PUNCH] Skipping false punch-out: Current distance (${dist}m) is still within ${KELTRON_KANNUR_GEOFENCE.exitRadius}m perimeter.`);
+        if (dist < (KELTRON_KANNUR_GEOFENCE.radius || 500)) {
+          console.log(`[AUTO-PUNCH] Skipping false punch-out: Current distance (${dist}m) is still within ${KELTRON_KANNUR_GEOFENCE.radius}m perimeter.`);
           return;
         }
       }
 
-      console.log(`👋 [AUTO-PUNCH] Exited past 650m zone → Punch OUT for Token #${tokenNo}`);
+      console.log(`👋 [AUTO-PUNCH] Exited past plant zone → Punch OUT for Token #${tokenNo}`);
       const res = await apiCallWithFailover('POST', '/attendance/punch-out', {
         tokenNo,
         latitude: lat || KELTRON_KANNUR_GEOFENCE.latitude,
@@ -259,19 +287,29 @@ TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }) => {
   try {
     const { eventType } = data;
     if (eventType === Location.GeofencingEventType.Enter) {
+      console.log('📍 [Geofence Task] ENTER event triggered');
       await performBackgroundAutoPunch(true, KELTRON_KANNUR_GEOFENCE.latitude, KELTRON_KANNUR_GEOFENCE.longitude);
     } else if (eventType === Location.GeofencingEventType.Exit) {
-      const lastLoc = await Location.getLastKnownPositionAsync().catch(() => null);
-      if (lastLoc?.coords) {
-        const lat = lastLoc.coords.latitude;
-        const lng = lastLoc.coords.longitude;
-        const dist = calculateDistanceToKeltron(lat, lng);
-        if (dist >= (KELTRON_KANNUR_GEOFENCE.exitRadius || 650)) {
-          await performBackgroundAutoPunch(false, lat, lng);
-        } else {
-          console.log(`[Geofence Task] Exit event ignored: last location distance is ${dist}m (< ${KELTRON_KANNUR_GEOFENCE.exitRadius}m).`);
+      console.log('👋 [Geofence Task] EXIT event triggered by Android OS');
+
+      // Attempt to get a fast fresh location reading (with 5-second timeout)
+      let exitLat = KELTRON_KANNUR_GEOFENCE.latitude;
+      let exitLng = KELTRON_KANNUR_GEOFENCE.longitude;
+
+      try {
+        const freshLoc = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
+        ]).catch(() => null);
+
+        if (freshLoc?.coords) {
+          exitLat = freshLoc.coords.latitude;
+          exitLng = freshLoc.coords.longitude;
         }
-      }
+      } catch (e) {}
+
+      // Android OS hardware geofencing confirmed the exit — TRUST IT and execute punch-out
+      await performBackgroundAutoPunch(false, exitLat, exitLng, true);
     }
   } catch (e) {
     console.error('[Geofence Task] Execution error:', e.message);
@@ -279,7 +317,7 @@ TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }) => {
 });
 
 // ════════════════════════════════════════════════════════════════════════
-// TASK 2: Persistent 24/7 Foreground Location Service
+// TASK 2: Persistent 24/7 Location Service
 // Runs continuously in background (even when screen locked / app closed)
 // Uses Debouncing + Accuracy Filter + Dual-Boundary Hysteresis
 // ════════════════════════════════════════════════════════════════════════
@@ -303,20 +341,22 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
       const dist = calculateDistanceToKeltron(lat, lng);
 
       if (dist <= KELTRON_KANNUR_GEOFENCE.radius) {
-        // INSIDE 300m -> Reset outside counter and trigger Punch In if off-shift
+        // INSIDE 500m -> Reset outside counter and trigger Punch In if off-shift
         await AsyncStorage.setItem('ems_outside_consecutive_count', '0');
         await performBackgroundAutoPunch(true, lat, lng);
-      } else if (dist >= KELTRON_KANNUR_GEOFENCE.exitRadius) {
-        // OUTSIDE 400m -> Increment debounced consecutive outside counter
-        // Reset the post-punch-out cooldown since user has physically left the perimeter
+      } else if (dist >= 750) {
+        // CLEARLY OUTSIDE (> 750m) -> Punch out immediately on 1st reading
         await AsyncStorage.removeItem('ems_last_auto_action');
-
+        await AsyncStorage.setItem('ems_outside_consecutive_count', '3');
+        await performBackgroundAutoPunch(false, lat, lng);
+      } else if (dist >= KELTRON_KANNUR_GEOFENCE.exitRadius) {
+        // BUFFER OUTSIDE (650m - 750m) -> Require 2 consecutive readings
+        await AsyncStorage.removeItem('ems_last_auto_action');
         const countStr = (await AsyncStorage.getItem('ems_outside_consecutive_count')) || '0';
         const newCount = parseInt(countStr) + 1;
         await AsyncStorage.setItem('ems_outside_consecutive_count', String(newCount));
 
-        // Require at least 3 consecutive outside readings (approx 45-60s) before punch-out
-        if (newCount >= 3) {
+        if (newCount >= 2) {
           await performBackgroundAutoPunch(false, lat, lng);
         }
       }
@@ -368,23 +408,28 @@ TaskManager.defineTask(BACKGROUND_NOTIFICATION_TASK, async ({ data, error, execu
   }
 });
 
-// Register with expo-notifications
-try {
-  Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK).catch((e) => {
-    console.log('[Alarm Notification Task] Register notice:', e.message);
-  });
-} catch (e) {}
+// Register with expo-notifications safely inside setup, NOT at module evaluation time
+export const registerAlarmNotificationTask = async () => {
+  try {
+    if (await TaskManager.isTaskDefined(BACKGROUND_NOTIFICATION_TASK)) {
+      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK).catch((e) => {
+        console.log('[Alarm Notification Task] Register notice:', e.message);
+      });
+    }
+  } catch (e) {}
+};
 
-// ── Start All Background Services with 24/7 Foreground Engine ───────────
+let isGeofenceInitializing = false;
+
+// ── Start All Background Services with Crash-Proof Guard ───────────
 // Non-blocking & crash-proof on app launch (checks without throwing native exceptions)
 export const setupGeofenceTracking = async () => {
+  if (isGeofenceInitializing) return { success: true, message: 'Already initializing' };
+  isGeofenceInitializing = true;
   try {
-    await setupNotificationChannel();
+    await setupNotificationChannel().catch(() => {});
     await scheduleDailyShiftAlarms().catch(() => {});
-
-    try {
-      await Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK);
-    } catch (e) {}
+    await registerAlarmNotificationTask().catch(() => {});
 
     // Safely check without popping modal dialogs during initial app startup
     const fg = await Location.getForegroundPermissionsAsync().catch(() => ({ status: 'undetermined' }));
@@ -400,13 +445,17 @@ export const setupGeofenceTracking = async () => {
     // Both granted -> start geofencing and background service
     if (await TaskManager.isTaskDefined(GEOFENCE_TASK_NAME)) {
       try {
-        const isRunning = await Location.hasStartedGeofencingAsync(GEOFENCE_TASK_NAME);
-        if (isRunning) await Location.stopGeofencingAsync(GEOFENCE_TASK_NAME);
-      } catch (e) {}
-      await Location.startGeofencingAsync(GEOFENCE_TASK_NAME, [KELTRON_KANNUR_GEOFENCE]);
+        const isRunning = await Location.hasStartedGeofencingAsync(GEOFENCE_TASK_NAME).catch(() => false);
+        if (isRunning) await Location.stopGeofencingAsync(GEOFENCE_TASK_NAME).catch(() => {});
+        await Location.startGeofencingAsync(GEOFENCE_TASK_NAME, [KELTRON_KANNUR_GEOFENCE]).catch((geoErr) => {
+          console.log('[Geofence] startGeofencingAsync safe catch:', geoErr.message);
+        });
+      } catch (e) {
+        console.log('[Geofence] Geofence task error:', e.message);
+      }
     }
 
-    await ensureBackgroundLocationRunning();
+    await ensureBackgroundLocationRunning().catch(() => {});
 
     return {
       success: true,
@@ -415,6 +464,8 @@ export const setupGeofenceTracking = async () => {
   } catch (err) {
     console.log('[Geofence] Setup safe bypass:', err.message);
     return { success: false, message: err.message };
+  } finally {
+    isGeofenceInitializing = false;
   }
 };
 

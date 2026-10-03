@@ -14,24 +14,11 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import axios from 'axios';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPost, apiPut, apiDelete } from '../config/api';
+import { MPP_MACHINES } from '../constants/machines';
+import { formatDate } from '../utils/dateUtils';
 
-const MPP_MACHINES = [
-  { id: 'ALL', name: 'All Machines' },
-  { id: '700', name: 'Winding #700', unit: 'Unit 2', type: 'Winding' },
-  { id: '705', name: 'Winding #705', unit: 'Unit 2', type: 'Winding' },
-  { id: '701', name: 'Winding #701', unit: 'Unit 2', type: 'Winding' },
-  { id: '710', name: 'Testing #710', unit: 'Unit 2', type: 'Testing' },
-  { id: '711', name: 'Testing #711', unit: 'Unit 2', type: 'Testing' },
-  { id: '765(1)', name: 'Metalizing #765(1)', unit: 'Unit 2', type: 'Metalizing' },
-  { id: '765(2)', name: 'Metalizing #765(2)', unit: 'Unit 2', type: 'Metalizing' },
-  { id: '766', name: 'Metalizing #766', unit: 'Unit 2', type: 'Metalizing' },
-  { id: '0450', name: 'Winding #0450', unit: 'Unit 1', type: 'Winding' },
-  { id: '0460', name: 'Winding #0460', unit: 'Unit 1', type: 'Winding' },
-  { id: '0470', name: 'Metalizing #0470', unit: 'Unit 1', type: 'Metalizing' },
-  { id: '0480', name: 'Testing #0480', unit: 'Unit 1', type: 'Testing' },
-];
+const MACHINE_FILTER_OPTIONS = [{ id: 'ALL', name: 'All Machines' }, ...MPP_MACHINES];
 
 export default function MachineLogScreen({ user, onBack }) {
   const isSupervisorOrAdmin = user?.role === 'Supervisor' || user?.role === 'SiteAdmin';
@@ -69,18 +56,10 @@ export default function MachineLogScreen({ user, onBack }) {
   const fetchLogs = async () => {
     setLoading(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          const endpoint = selectedMachine === 'ALL'
-            ? `${url}/machine-logs`
-            : `${url}/machine-logs?machineId=${encodeURIComponent(selectedMachine)}`;
-          res = await axios.get(endpoint, { timeout: 6000 });
-          if (res && res.data) break;
-        } catch (e) {}
-      }
-
+      const endpoint = selectedMachine === 'ALL'
+        ? '/machine-logs'
+        : `/machine-logs?machineId=${encodeURIComponent(selectedMachine)}`;
+      const res = await apiGet(endpoint);
       if (res && res.data) {
         setLogs(res.data);
       }
@@ -156,16 +135,9 @@ export default function MachineLogScreen({ user, onBack }) {
         remarks: formRemarks,
       };
 
-      for (const url of urls) {
-        try {
-          if (editingLogId) {
-            res = await axios.put(`${url}/machine-logs/${editingLogId}`, payload, { timeout: 6000 });
-          } else {
-            res = await axios.post(`${url}/machine-logs`, payload, { timeout: 6000 });
-          }
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = editingLogId
+        ? await apiPut(`/machine-logs/${editingLogId}`, payload)
+        : await apiPost('/machine-logs', payload);
 
       if (res) {
         Alert.alert(
@@ -200,19 +172,12 @@ export default function MachineLogScreen({ user, onBack }) {
 
     setActionLoading(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.put(`${url}/machine-logs/${verifyingLog._id}/verify`, {
-            status: verifyStatus,
-            supervisorNotes: supervisorNotes.trim(),
-            supervisorToken: employeeToken,
-            supervisorName: employeeName,
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPut(`/machine-logs/${verifyingLog._id}/verify`, {
+        status: verifyStatus,
+        supervisorNotes: supervisorNotes.trim(),
+        supervisorToken: employeeToken,
+        supervisorName: employeeName,
+      });
 
       if (res) {
         Alert.alert(
@@ -244,13 +209,7 @@ export default function MachineLogScreen({ user, onBack }) {
           style: 'destructive',
           onPress: async () => {
             try {
-              const urls = await getApiUrlList();
-              for (const url of urls) {
-                try {
-                  await axios.delete(`${url}/machine-logs/${logId}`);
-                  break;
-                } catch (e) {}
-              }
+              await apiDelete(`/machine-logs/${logId}`);
               await fetchLogs();
             } catch (err) {
               Alert.alert('Delete Failed', err.message);
@@ -296,7 +255,7 @@ export default function MachineLogScreen({ user, onBack }) {
       {/* Machine Selector Pills */}
       <View style={styles.machineSelectorContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 6 }}>
-          {MPP_MACHINES.map(m => (
+          {MACHINE_FILTER_OPTIONS.map(m => (
             <TouchableOpacity
               key={m.id}
               style={[
@@ -512,7 +471,7 @@ export default function MachineLogScreen({ user, onBack }) {
                 {log.verifiedBy?.name && (
                   <View style={styles.verifiedInfo}>
                     <Text style={styles.verifiedInfoText}>
-                      Verified by: {log.verifiedBy.name} ({new Date(log.verifiedBy.verifiedAt).toLocaleDateString()})
+                      Verified by: {log.verifiedBy.name} ({formatDate(log.verifiedBy.verifiedAt)})
                     </Text>
                   </View>
                 )}

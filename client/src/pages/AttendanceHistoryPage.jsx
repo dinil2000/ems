@@ -2,45 +2,9 @@ import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import axios from 'axios';
 import { Calendar, MapPin, Search, PieChart, Clock, Award, CheckCircle2, ChevronRight, Trash2, Edit3 } from 'lucide-react';
+import { SHIFT_CONFIG, generateBillingCycles, calculateShiftStats } from '../utils/shiftUtils';
+import { formatDate, formatTime } from '../utils/dateUtils';
 
-const SHIFT_CONFIG = {
-  shift1: {
-    id: 'shift1',
-    name: 'Shift 1 (1st Shift)',
-    timeRange: '07:00 AM – 03:00 PM',
-    code: '07:00',
-    color: '#f59e0b', // Amber/Gold
-    bgLight: 'rgba(245, 158, 11, 0.12)',
-    border: '#f59e0b'
-  },
-  shift2: {
-    id: 'shift2',
-    name: 'Shift 2 (2nd Shift)',
-    timeRange: '03:00 PM – 11:00 PM',
-    code: '15:00',
-    color: '#38bdf8', // Sky Blue
-    bgLight: 'rgba(56, 189, 248, 0.12)',
-    border: '#38bdf8'
-  },
-  shift3: {
-    id: 'shift3',
-    name: 'Shift 3 (Night Shift)',
-    timeRange: '11:00 PM – 07:00 AM',
-    code: '23:00',
-    color: '#a855f7', // Purple
-    bgLight: 'rgba(168, 85, 247, 0.12)',
-    border: '#a855f7'
-  },
-  general: {
-    id: 'general',
-    name: 'General Shift',
-    timeRange: '08:30 AM – 04:30 PM',
-    code: '08:30',
-    color: '#10b981', // Emerald Green
-    bgLight: 'rgba(16, 185, 129, 0.12)',
-    border: '#10b981'
-  }
-};
 
 const AttendanceHistoryPage = () => {
   const { user, API_BASE } = useContext(AuthContext);
@@ -114,70 +78,7 @@ const AttendanceHistoryPage = () => {
   const canSearchOtherEmployees = user && (user.role === 'Supervisor' || user.role === 'SiteAdmin');
 
   // ── Compute Standard Monthly Billing Cycles (26th to 25th) ───────────────
-  const billingCycles = useMemo(() => {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth(); // 0-indexed
-
-    const cycles = [];
-
-    // Determine current cycle anchor
-    // If today >= 26th, cycle is currentMonth 26th to nextMonth 25th
-    // If today < 26th, cycle is prevMonth 26th to currentMonth 25th
-    let baseMonth = currentMonth;
-    let baseYear = currentYear;
-    if (now.getDate() < 26) {
-      baseMonth -= 1;
-      if (baseMonth < 0) {
-        baseMonth = 11;
-        baseYear -= 1;
-      }
-    }
-
-    for (let i = 0; i < 4; i++) {
-      let startM = baseMonth - i;
-      let startY = baseYear;
-      while (startM < 0) {
-        startM += 12;
-        startY -= 1;
-      }
-
-      let endM = startM + 1;
-      let endY = startY;
-      if (endM > 11) {
-        endM = 0;
-        endY += 1;
-      }
-
-      const startDate = new Date(startY, startM, 26, 0, 0, 0);
-      const endDate = new Date(endY, endM, 25, 23, 59, 59);
-
-      const startMonthName = startDate.toLocaleDateString('en-US', { month: 'short' });
-      const endMonthName = endDate.toLocaleDateString('en-US', { month: 'short' });
-
-      const label = i === 0
-        ? `Current Cycle (${startMonthName} 26 – ${endMonthName} 25, ${endY})`
-        : `${startMonthName} 26 – ${endMonthName} 25, ${endY}`;
-
-      cycles.push({
-        id: i === 0 ? 'current' : `cycle_${startY}_${startM}`,
-        label,
-        startDate,
-        endDate,
-        isCurrent: i === 0
-      });
-    }
-
-    cycles.push({
-      id: 'all',
-      label: 'All Time History',
-      startDate: new Date(2020, 0, 1),
-      endDate: new Date(2030, 11, 31),
-      isCurrent: false
-    });
-
-    return cycles;
-  }, []);
+  const billingCycles = useMemo(() => generateBillingCycles(4), []);
 
   const activeCycle = billingCycles.find(c => c.id === selectedCycleId) || billingCycles[0];
 
@@ -193,67 +94,8 @@ const AttendanceHistoryPage = () => {
   }, [records, selectedCycleId, activeCycle]);
 
   // ── Shift Distribution & Percentage Calculations ─────────────────────────
-  const shiftStats = useMemo(() => {
-    let s1 = 0, s2 = 0, s3 = 0, gen = 0;
-    let s1Hours = 0, s2Hours = 0, s3Hours = 0, genHours = 0;
-    let totalWorkHours = 0;
-    let totalOTHours = 0;
-    let onTimeCount = 0;
-    let lateCount = 0;
+  const shiftStats = useMemo(() => calculateShiftStats(filteredRecords), [filteredRecords]);
 
-    filteredRecords.forEach(r => {
-      const st = r.shiftStartTime || '';
-      const wHrs = parseFloat(r.totalHours || (r.punchIn ? 7.5 : 0));
-      const ot = parseFloat(r.overtimeHours || 0);
-
-      totalWorkHours += wHrs;
-      totalOTHours += ot;
-
-      if (r.isLate) lateCount++;
-      else onTimeCount++;
-
-      if (st === '07:00' || st.includes('Shift 1') || st.includes('1st')) {
-        s1++;
-        s1Hours += wHrs;
-      } else if (st === '15:00' || st.includes('Shift 2') || st.includes('2nd')) {
-        s2++;
-        s2Hours += wHrs;
-      } else if (st === '23:00' || st.includes('Shift 3') || st.includes('3rd') || st.includes('Night')) {
-        s3++;
-        s3Hours += wHrs;
-      } else {
-        gen++;
-        genHours += wHrs;
-      }
-    });
-
-    const totalShifts = filteredRecords.length;
-    const computePct = (count) => (totalShifts > 0 ? parseFloat(((count / totalShifts) * 100).toFixed(1)) : 0);
-
-    const baseShifts = [
-      { ...SHIFT_CONFIG.shift1, count: s1, percentage: computePct(s1), hours: parseFloat(s1Hours.toFixed(1)) },
-      { ...SHIFT_CONFIG.shift2, count: s2, percentage: computePct(s2), hours: parseFloat(s2Hours.toFixed(1)) },
-      { ...SHIFT_CONFIG.shift3, count: s3, percentage: computePct(s3), hours: parseFloat(s3Hours.toFixed(1)) },
-      { ...SHIFT_CONFIG.general, count: gen, percentage: computePct(gen), hours: parseFloat(genHours.toFixed(1)) }
-    ];
-
-    let acc = 0;
-    const shifts = baseShifts.map(s => {
-      const offset = acc;
-      acc += s.percentage;
-      return { ...s, offset };
-    });
-
-    return {
-      totalShifts,
-      totalWorkHours: parseFloat(totalWorkHours.toFixed(1)),
-      totalOTHours: parseFloat(totalOTHours.toFixed(1)),
-      onTimeCount,
-      lateCount,
-      onTimeRate: totalShifts > 0 ? Math.round((onTimeCount / totalShifts) * 100) : 100,
-      shifts
-    };
-  }, [filteredRecords]);
 
   // ── SVG Donut Chart Geometry ─────────────────────────────────────────────
   const radius = 68;
@@ -553,14 +395,9 @@ const AttendanceHistoryPage = () => {
               </thead>
               <tbody>
                 {filteredRecords.map(att => {
-                  const dateStr = new Date(att.date).toLocaleDateString('en-IN', {
-                    weekday: 'short',
-                    year: 'numeric',
-                    month: 'short',
-                    day: 'numeric'
-                  });
-                  const punchInStr = att.punchIn ? new Date(att.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'N/A';
-                  const punchOutStr = att.punchOut ? new Date(att.punchOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'N/A';
+                  const dateStr = formatDate(att.date);
+                  const punchInStr = att.punchIn ? formatTime(att.punchIn) : 'N/A';
+                  const punchOutStr = att.punchOut ? formatTime(att.punchOut) : 'N/A';
 
                   const formatShiftName = (st) => {
                     if (!st) return '08:30 (Gen)';
@@ -595,9 +432,10 @@ const AttendanceHistoryPage = () => {
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.78rem', color: '#34d399' }}>
                           <MapPin size={13} style={{ color: '#10b981' }} />
-                          <span>Keltron Kannur Plant (300m Verified)</span>
+                          <span>Keltron Kannur Plant (500m Verified)</span>
                         </div>
                       </td>
+
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                           <button
@@ -711,10 +549,11 @@ const AttendanceHistoryPage = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: '#94a3b8' }}>Punch In / Out:</span>
                   <span style={{ color: '#34d399', fontWeight: 600 }}>
-                    {editingRecord.punchIn ? new Date(editingRecord.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'N/A'}
+                    {editingRecord.punchIn ? formatTime(editingRecord.punchIn) : 'N/A'}
                     {' → '}
-                    {editingRecord.punchOut ? new Date(editingRecord.punchOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'N/A'}
+                    {editingRecord.punchOut ? formatTime(editingRecord.punchOut) : 'N/A'}
                   </span>
+
                 </div>
               </div>
 

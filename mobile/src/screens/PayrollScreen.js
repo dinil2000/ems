@@ -11,8 +11,7 @@ import {
   Modal,
   SafeAreaView,
 } from 'react-native';
-import axios from 'axios';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPost } from '../config/api';
 
 export default function PayrollScreen({ user, onBack }) {
   const [activeTab, setActiveTab] = useState('slip'); // 'slip', 'deductions', 'register'
@@ -55,15 +54,9 @@ export default function PayrollScreen({ user, onBack }) {
     if (isAdminOrSupervisor) {
       const loadEmployees = async () => {
         try {
-          const urls = await getApiUrlList();
-          for (const url of urls) {
-            try {
-              const res = await axios.get(`${url}/employees?status=Active`, { timeout: 6000 });
-              if (res.data) {
-                setAllEmployees(res.data);
-                break;
-              }
-            } catch (e) {}
+          const res = await apiGet('/employees?status=Active');
+          if (res && res.data) {
+            setAllEmployees(res.data);
           }
         } catch (err) {
           console.error('Failed to load active employees:', err);
@@ -84,24 +77,18 @@ export default function PayrollScreen({ user, onBack }) {
     setLoading(true);
     try {
       const targetToken = tokenToFetch || selectedToken || user.employeeToken;
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/payroll/slip/${targetToken}?month=${selectedMonth}`, { timeout: 6000 });
-          if (res.data) {
-            setSlip(res.data);
-            if (res.data.deductionsRaw) {
-              const d = res.data.deductionsRaw;
-              setCanteenDeduction(String(d.canteenDeduction || 0));
-              setFestivalAdvance(String(d.festivalAdvance || 0));
-              setProvidentFund(String(d.providentFund || 0));
-              setProfessionalTax(String(d.professionalTax || 0));
-              setMedicalInsurance(String(d.medicalInsurance || 0));
-              setCooperativeDeduction(String(d.cooperativeDeduction || 0));
-            }
-          }
-          break;
-        } catch (e) {}
+      const res = await apiGet(`/payroll/slip/${targetToken}?month=${selectedMonth}`);
+      if (res && res.data) {
+        setSlip(res.data);
+        if (res.data.deductionsRaw) {
+          const d = res.data.deductionsRaw;
+          setCanteenDeduction(String(d.canteenDeduction || 0));
+          setFestivalAdvance(String(d.festivalAdvance || 0));
+          setProvidentFund(String(d.providentFund || 0));
+          setProfessionalTax(String(d.professionalTax || 0));
+          setMedicalInsurance(String(d.medicalInsurance || 0));
+          setCooperativeDeduction(String(d.cooperativeDeduction || 0));
+        }
       }
     } catch (err) {
       console.error('Payslip fetch error:', err);
@@ -113,16 +100,10 @@ export default function PayrollScreen({ user, onBack }) {
   const fetchRegister = async () => {
     setLoading(true);
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const endpoint = isAdminOrSupervisor ? `${url}/payroll/month` : `${url}/payroll/employee/${user.employeeToken}`;
-          const res = await axios.get(endpoint, { timeout: 6000 });
-          if (res.data) {
-            setRegisterData(res.data);
-          }
-          break;
-        } catch (e) {}
+      const endpoint = isAdminOrSupervisor ? '/payroll/month' : `/payroll/employee/${user.employeeToken}`;
+      const res = await apiGet(endpoint);
+      if (res && res.data) {
+        setRegisterData(res.data);
       }
     } catch (err) {
       console.error('Register fetch error:', err);
@@ -142,23 +123,16 @@ export default function PayrollScreen({ user, onBack }) {
   const handleSaveDeductions = async () => {
     setSaving(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/payroll/deductions`, {
-            tokenNo: selectedToken || user.employeeToken,
-            yearMonth: selectedMonth,
-            canteenDeduction: Number(canteenDeduction),
-            festivalAdvance: Number(festivalAdvance),
-            providentFund: Number(providentFund),
-            professionalTax: Number(professionalTax),
-            medicalInsurance: Number(medicalInsurance),
-            cooperativeDeduction: Number(cooperativeDeduction),
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPost('/payroll/deductions', {
+        tokenNo: selectedToken || user.employeeToken,
+        yearMonth: selectedMonth,
+        canteenDeduction: Number(canteenDeduction),
+        festivalAdvance: Number(festivalAdvance),
+        providentFund: Number(providentFund),
+        professionalTax: Number(professionalTax),
+        medicalInsurance: Number(medicalInsurance),
+        cooperativeDeduction: Number(cooperativeDeduction),
+      });
 
       if (res) {
         Alert.alert('Saved Successfully', `Deductions updated for Token #${selectedToken || user.employeeToken}.`);

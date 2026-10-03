@@ -37,8 +37,8 @@ router.post('/request-completion/:id', async (req, res) => {
   }
 });
 
-// Supervisor approves worker machine cleaning completion request
-router.post('/approve/:id', async (req, res) => {
+// Unified helper to complete and verify a maintenance alert
+const completeMaintenanceAlert = async (req, res, isApproval = false) => {
   try {
     const { supervisorToken, supervisorName } = req.body;
     const alert = await MaintenanceAlert.findById(req.params.id);
@@ -48,7 +48,9 @@ router.post('/approve/:id', async (req, res) => {
     alert.status = 'Completed';
     alert.approvedBy = { tokenNo: supervisorToken || 'Supervisor', name: supervisorName || 'Supervisor' };
     alert.approvedAt = now;
-    alert.notes = (alert.notes || '') + ` [Approved & Verified by Supervisor on ${now.toLocaleDateString()}]`;
+    if (isApproval) {
+      alert.notes = (alert.notes || '') + ` [Approved & Verified by Supervisor on ${now.toLocaleDateString()}]`;
+    }
     await alert.save();
 
     // Update corresponding machine cleaning date
@@ -62,14 +64,21 @@ router.post('/approve/:id', async (req, res) => {
       await machine.save();
     }
 
-    res.json({
-      message: `Supervisor approved & verified cleaning for Machine #${alert.machineId}!`,
-      alert
-    });
+    const msg = isApproval
+      ? `Supervisor approved & verified cleaning for Machine #${alert.machineId}!`
+      : `Maintenance task for machine #${alert.machineId} completed & verified!`;
+
+    res.json({ message: msg, alert });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
-});
+};
+
+// Supervisor approves worker machine cleaning completion request
+router.post('/approve/:id', (req, res) => completeMaintenanceAlert(req, res, true));
+
+// Direct supervisor completion bypass
+router.post('/complete/:id', (req, res) => completeMaintenanceAlert(req, res, false));
 
 // Supervisor rejects worker machine cleaning request
 router.post('/reject/:id', async (req, res) => {
@@ -87,33 +96,5 @@ router.post('/reject/:id', async (req, res) => {
   }
 });
 
-// Direct supervisor completion bypass
-router.post('/complete/:id', async (req, res) => {
-  try {
-    const { supervisorToken, supervisorName } = req.body;
-    const alert = await MaintenanceAlert.findById(req.params.id);
-    if (!alert) return res.status(404).json({ message: 'Alert not found' });
-
-    const now = new Date();
-    alert.status = 'Completed';
-    alert.approvedBy = { tokenNo: supervisorToken || 'Supervisor', name: supervisorName || 'Supervisor' };
-    alert.approvedAt = now;
-    await alert.save();
-
-    const machine = await Machine.findOne({ machineId: alert.machineId });
-    if (machine) {
-      if (alert.alertType.includes('Central Cleaning')) {
-        machine.lastCentralCleaned = now;
-      } else {
-        machine.lastGeneralCleaned = now;
-      }
-      await machine.save();
-    }
-
-    res.json({ message: `Maintenance task for machine #${alert.machineId} completed & verified!`, alert });
-  } catch (error) {
-    res.status(500).json({ message: error.message });
-  }
-});
 
 module.exports = router;

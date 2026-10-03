@@ -4,19 +4,8 @@ import axios from 'axios';
 import { ShieldAlert, UserCheck, UserPlus, Key, CheckCircle, XCircle, UserMinus, Edit3, Save, X, Cpu, Eye, Search } from 'lucide-react';
 import EmployeeProfileModal from '../components/EmployeeProfileModal';
 
-const availableMachinesList = [
-  { id: '700,705', name: 'Winding 700/705', unit: 'Unit 2' },
-  { id: '701', name: 'Winding 701', unit: 'Unit 2' },
-  { id: '710', name: 'Testing 710', unit: 'Unit 2' },
-  { id: '711', name: 'Testing 711', unit: 'Unit 2' },
-  { id: '765(1)', name: 'Metalizing 765(1)', unit: 'Unit 2' },
-  { id: '765(2)', name: 'Metalizing 765(2)', unit: 'Unit 2' },
-  { id: '766', name: 'Metalizing 766', unit: 'Unit 2' },
-  { id: '0450', name: 'Winding 0450', unit: 'Unit 1' },
-  { id: '0460', name: 'Winding 0460', unit: 'Unit 1' },
-  { id: '0480', name: 'Testing 0480', unit: 'Unit 1' },
-  { id: '0470', name: 'Metalizing 0470', unit: 'Unit 1' },
-];
+import { EMPLOYEE_MACHINE_OPTIONS as availableMachinesList } from '../constants/machines';
+
 
 const AdminPage = () => {
   const { user, API_BASE } = useContext(AuthContext);

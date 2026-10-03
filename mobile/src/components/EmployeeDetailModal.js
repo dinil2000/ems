@@ -11,22 +11,10 @@ import {
   Modal,
   SafeAreaView,
 } from 'react-native';
-import axios from 'axios';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPost, apiPut } from '../config/api';
+import { EMPLOYEE_MACHINE_OPTIONS as MPP_MACHINES } from '../constants/machines';
+import { formatDate, formatTime } from '../utils/dateUtils';
 
-const MPP_MACHINES = [
-  { id: '700,705', name: 'Winding 700/705', unit: 'Unit 2' },
-  { id: '701', name: 'Winding 701', unit: 'Unit 2' },
-  { id: '710', name: 'Testing 710', unit: 'Unit 2' },
-  { id: '711', name: 'Testing 711', unit: 'Unit 2' },
-  { id: '765(1)', name: 'Metalizing 765(1)', unit: 'Unit 2' },
-  { id: '765(2)', name: 'Metalizing 765(2)', unit: 'Unit 2' },
-  { id: '766', name: 'Metalizing 766', unit: 'Unit 2' },
-  { id: '0450', name: 'Winding 0450', unit: 'Unit 1' },
-  { id: '0460', name: 'Winding 0460', unit: 'Unit 1' },
-  { id: '0480', name: 'Testing 0480', unit: 'Unit 1' },
-  { id: '0470', name: 'Metalizing 0470', unit: 'Unit 1' },
-];
 
 export default function EmployeeDetailModal({ visible, onClose, employee, currentUser, onUpdated }) {
   const [activeTab, setActiveTab] = useState('profile'); // 'profile', 'slip', 'deductions', 'attendance'
@@ -84,16 +72,10 @@ export default function EmployeeDetailModal({ visible, onClose, employee, curren
     if (!targetToken) return;
     setLoadingProfile(true);
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/employees/${targetToken}`, { timeout: 6000 });
-          if (res.data) {
-            setEmpProfile(res.data);
-            initEditState(res.data);
-            break;
-          }
-        } catch (e) {}
+      const res = await apiGet(`/employees/${targetToken}`, { timeout: 6000 });
+      if (res.data) {
+        setEmpProfile(res.data);
+        initEditState(res.data);
       }
     } catch (err) {
       console.error('Profile fetch error:', err);
@@ -118,24 +100,18 @@ export default function EmployeeDetailModal({ visible, onClose, employee, curren
     if (!targetToken) return;
     setLoadingSlip(true);
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/payroll/slip/${targetToken}?month=${selectedMonth}`, { timeout: 6000 });
-          if (res.data) {
-            setSlip(res.data);
-            if (res.data.deductionsRaw) {
-              const d = res.data.deductionsRaw;
-              setCanteenDeduction(String(d.canteenDeduction || 0));
-              setFestivalAdvance(String(d.festivalAdvance || 0));
-              setProvidentFund(String(d.providentFund || 0));
-              setProfessionalTax(String(d.professionalTax || 0));
-              setMedicalInsurance(String(d.medicalInsurance || 0));
-              setCooperativeDeduction(String(d.cooperativeDeduction || 0));
-            }
-            break;
-          }
-        } catch (e) {}
+      const res = await apiGet(`/payroll/slip/${targetToken}?month=${selectedMonth}`, { timeout: 6000 });
+      if (res.data) {
+        setSlip(res.data);
+        if (res.data.deductionsRaw) {
+          const d = res.data.deductionsRaw;
+          setCanteenDeduction(String(d.canteenDeduction || 0));
+          setFestivalAdvance(String(d.festivalAdvance || 0));
+          setProvidentFund(String(d.providentFund || 0));
+          setProfessionalTax(String(d.professionalTax || 0));
+          setMedicalInsurance(String(d.medicalInsurance || 0));
+          setCooperativeDeduction(String(d.cooperativeDeduction || 0));
+        }
       }
     } catch (err) {
       console.error('Payslip fetch error:', err);
@@ -149,15 +125,9 @@ export default function EmployeeDetailModal({ visible, onClose, employee, curren
     if (!targetToken) return;
     setLoadingAttendance(true);
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/attendance/employee/${targetToken}?limit=30`, { timeout: 6000 });
-          if (res.data) {
-            setAttendanceLogs(res.data);
-            break;
-          }
-        } catch (e) {}
+      const res = await apiGet(`/attendance/employee/${targetToken}?limit=30`, { timeout: 6000 });
+      if (res.data) {
+        setAttendanceLogs(res.data);
       }
     } catch (err) {
       console.error('Attendance fetch error:', err);
@@ -192,25 +162,18 @@ export default function EmployeeDetailModal({ visible, onClose, employee, curren
     if (!targetToken) return;
     setSavingEdit(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.put(`${url}/employees/${empProfile?._id || targetToken}`, {
-            name: editName,
-            qualification: editQual,
-            experienceYears: parseInt(editExp) || 0,
-            dailyRate: parseFloat(editDailyRate) || 825.94,
-            basicSalary: parseFloat(editBasicSalary) || 0,
-            gender: editGender,
-            unit: editUnit,
-            machineExpertise: editMachines,
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPut(`/employees/${empProfile?._id || targetToken}`, {
+        name: editName,
+        qualification: editQual,
+        experienceYears: parseInt(editExp) || 0,
+        dailyRate: parseFloat(editDailyRate) || 825.94,
+        basicSalary: parseFloat(editBasicSalary) || 0,
+        gender: editGender,
+        unit: editUnit,
+        machineExpertise: editMachines,
+      }, { timeout: 6000 });
 
-      if (res) {
+      if (res && res.data) {
         Alert.alert('Profile Saved', `Updated details for ${editName} (Token #${targetToken}).`);
         setIsEditing(false);
         fetchProfile();
@@ -228,25 +191,18 @@ export default function EmployeeDetailModal({ visible, onClose, employee, curren
   const handleSaveDeductions = async () => {
     setSavingDeductions(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/payroll/deductions`, {
-            tokenNo: targetToken,
-            yearMonth: selectedMonth,
-            canteenDeduction: Number(canteenDeduction),
-            festivalAdvance: Number(festivalAdvance),
-            providentFund: Number(providentFund),
-            professionalTax: Number(professionalTax),
-            medicalInsurance: Number(medicalInsurance),
-            cooperativeDeduction: Number(cooperativeDeduction),
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPost('/payroll/deductions', {
+        tokenNo: targetToken,
+        yearMonth: selectedMonth,
+        canteenDeduction: Number(canteenDeduction),
+        festivalAdvance: Number(festivalAdvance),
+        providentFund: Number(providentFund),
+        professionalTax: Number(professionalTax),
+        medicalInsurance: Number(medicalInsurance),
+        cooperativeDeduction: Number(cooperativeDeduction),
+      }, { timeout: 6000 });
 
-      if (res) {
+      if (res && res.data) {
         Alert.alert('Saved', `Deductions updated for Token #${targetToken} (${selectedMonth}).`);
         fetchPayslip();
         setActiveTab('slip');
@@ -259,6 +215,7 @@ export default function EmployeeDetailModal({ visible, onClose, employee, curren
       setSavingDeductions(false);
     }
   };
+
 
   const displayName = empProfile?.name || employee?.name || employee?.employeeProfile?.name || `Employee #${targetToken}`;
   const displayRole = employee?.role || empProfile?.role || 'Employee';
@@ -641,19 +598,13 @@ export default function EmployeeDetailModal({ visible, onClose, employee, curren
                 <ActivityIndicator size="large" color="#38bdf8" style={{ marginTop: 30 }} />
               ) : attendanceLogs.length > 0 ? (
                 attendanceLogs.map((att) => {
-                  const dateStr = att.date
-                    ? new Date(att.date).toLocaleDateString('en-IN', {
-                        weekday: 'short',
-                        day: '2-digit',
-                        month: 'short',
-                      })
-                    : 'N/A';
-                  const inTime = att.punchIn
-                    ? new Date(att.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                    : '—';
-                  const outTime = att.punchOut
-                    ? new Date(att.punchOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                    : 'On Shift';
+                  const dateStr = formatDate(att.date, {
+                    weekday: 'short',
+                    day: '2-digit',
+                    month: 'short',
+                  });
+                  const inTime = formatTime(att.punchIn) || '—';
+                  const outTime = att.punchOut ? formatTime(att.punchOut) : 'On Shift';
 
                   return (
                     <View key={att._id} style={styles.attCard}>

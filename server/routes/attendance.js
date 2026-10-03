@@ -499,42 +499,8 @@ router.post('/recalculate-shifts', async (req, res) => {
   }
 });
 
-// ── Edit / Update Overtime and Working Hours for an Attendance Record ──
-router.put('/:id/overtime', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { overtimeHours, totalHours, punchIn, punchOut } = req.body;
-
-    const record = await Attendance.findById(id);
-    if (!record) {
-      return res.status(404).json({ success: false, message: 'Attendance record not found.' });
-    }
-
-    if (overtimeHours !== undefined && overtimeHours !== null) {
-      record.overtimeHours = Math.max(0, parseFloat(Number(overtimeHours).toFixed(2)));
-    }
-    if (totalHours !== undefined && totalHours !== null) {
-      record.totalHours = Math.max(0, parseFloat(Number(totalHours).toFixed(2)));
-    }
-    if (punchIn) {
-      record.punchIn = new Date(punchIn);
-    }
-    if (punchOut) {
-      record.punchOut = new Date(punchOut);
-    }
-
-    await record.save();
-    res.json({
-      success: true,
-      message: `Overtime updated successfully: ${record.overtimeHours} hrs (Working: ${record.totalHours} hrs)`,
-      attendance: record
-    });
-  } catch (error) {
-    res.status(500).json({ success: false, message: error.message });
-  }
-});
-
-router.put('/:id', async (req, res) => {
+// ── Unified Handler to Edit / Update Overtime, Hours, and Status for an Attendance Record ──
+const updateAttendanceRecord = async (req, res) => {
   try {
     const { id } = req.params;
     const { overtimeHours, totalHours, punchIn, punchOut, status, supervisorApproved } = req.body;
@@ -569,13 +535,18 @@ router.put('/:id', async (req, res) => {
     await record.save();
     res.json({
       success: true,
-      message: 'Attendance record updated successfully.',
+      message: `Attendance updated successfully: ${record.overtimeHours || 0} hrs OT (Working: ${record.totalHours || 0} hrs)`,
       attendance: record
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
-});
+};
+
+// Route mappings: both /:id and /:id/overtime route to the unified handler
+router.put('/:id/overtime', updateAttendanceRecord);
+router.put('/:id', updateAttendanceRecord);
+
 
 // Delete / Remove an Attendance Record (e.g. accidental or unwanted punch)
 router.delete('/:id', async (req, res) => {

@@ -11,23 +11,9 @@ import {
   Modal,
   SafeAreaView,
 } from 'react-native';
-import axios from 'axios';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPost, apiPut } from '../config/api';
+import { EMPLOYEE_MACHINE_OPTIONS as MPP_MACHINES } from '../constants/machines';
 import EmployeeDetailModal from '../components/EmployeeDetailModal';
-
-const MPP_MACHINES = [
-  { id: '700,705', name: 'Winding 700/705', unit: 'Unit 2' },
-  { id: '701', name: 'Winding 701', unit: 'Unit 2' },
-  { id: '710', name: 'Testing 710', unit: 'Unit 2' },
-  { id: '711', name: 'Testing 711', unit: 'Unit 2' },
-  { id: '765(1)', name: 'Metalizing 765(1)', unit: 'Unit 2' },
-  { id: '765(2)', name: 'Metalizing 765(2)', unit: 'Unit 2' },
-  { id: '766', name: 'Metalizing 766', unit: 'Unit 2' },
-  { id: '0450', name: 'Winding 0450', unit: 'Unit 1' },
-  { id: '0460', name: 'Winding 0460', unit: 'Unit 1' },
-  { id: '0480', name: 'Testing 0480', unit: 'Unit 1' },
-  { id: '0470', name: 'Metalizing 0470', unit: 'Unit 1' },
-];
 
 export default function AdminScreen({ user, onBack }) {
   const [usersList, setUsersList] = useState([]);
@@ -51,18 +37,12 @@ export default function AdminScreen({ user, onBack }) {
   const loadData = async () => {
     setLoading(true);
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const [uRes, pRes] = await Promise.all([
-            axios.get(`${url}/auth/users`),
-            axios.get(`${url}/employees/pending`),
-          ]);
-          setUsersList(uRes.data);
-          setPendingEmps(pRes.data);
-          break;
-        } catch (e) {}
-      }
+      const [uRes, pRes] = await Promise.all([
+        apiGet('/auth/users'),
+        apiGet('/employees/pending'),
+      ]);
+      if (uRes?.data) setUsersList(uRes.data);
+      if (pRes?.data) setPendingEmps(pRes.data);
     } catch (err) {
       console.error('Admin data fetch error:', err);
     } finally {
@@ -76,25 +56,15 @@ export default function AdminScreen({ user, onBack }) {
 
   const handlePromoteSupervisor = async (tokenNo) => {
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      let lastErr = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/auth/create-supervisor`, { tokenNo }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {
-          lastErr = e.response?.data?.message || e.message;
-        }
-      }
+      const res = await apiPost('/auth/create-supervisor', { tokenNo });
       if (res) {
         Alert.alert('Role Promoted', res.data.message);
         loadData();
       } else {
-        Alert.alert('Promotion Failed', lastErr || 'Unable to connect to server.');
+        Alert.alert('Promotion Failed', 'Unable to connect to server.');
       }
     } catch (err) {
-      Alert.alert('Promotion Failed', err.message);
+      Alert.alert('Promotion Failed', err.response?.data?.message || err.message);
     }
   };
 
@@ -109,25 +79,15 @@ export default function AdminScreen({ user, onBack }) {
           style: 'destructive',
           onPress: async () => {
             try {
-              const urls = await getApiUrlList();
-              let res = null;
-              let lastErr = null;
-              for (const url of urls) {
-                try {
-                  res = await axios.post(`${url}/auth/demote-supervisor`, { tokenNo }, { timeout: 6000 });
-                  if (res) break;
-                } catch (e) {
-                  lastErr = e.response?.data?.message || e.message;
-                }
-              }
+              const res = await apiPost('/auth/demote-supervisor', { tokenNo });
               if (res) {
                 Alert.alert('Role Demoted', res.data.message);
                 loadData();
               } else {
-                Alert.alert('Demotion Failed', lastErr || 'Unable to connect to server.');
+                Alert.alert('Demotion Failed', 'Unable to connect to server.');
               }
             } catch (err) {
-              Alert.alert('Demotion Failed', err.message);
+              Alert.alert('Demotion Failed', err.response?.data?.message || err.message);
             }
           }
         }
@@ -137,25 +97,15 @@ export default function AdminScreen({ user, onBack }) {
 
   const handleApprovePending = async (empId) => {
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      let lastErr = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/employees/approve/${empId}`, { approvedBy: 'SiteAdmin' }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {
-          lastErr = e.response?.data?.message || e.message;
-        }
-      }
+      const res = await apiPost(`/employees/approve/${empId}`, { approvedBy: 'SiteAdmin' });
       if (res) {
         Alert.alert('Account Activated', res.data.message);
         loadData();
       } else {
-        Alert.alert('Approval Failed', lastErr || 'Unable to connect to server.');
+        Alert.alert('Approval Failed', 'Unable to connect to server.');
       }
     } catch (err) {
-      Alert.alert('Approval Failed', err.message);
+      Alert.alert('Approval Failed', err.response?.data?.message || err.message);
     }
   };
 
@@ -194,14 +144,7 @@ export default function AdminScreen({ user, onBack }) {
         machineExpertise: editMachines,
       };
 
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.put(`${url}/employees/${editingEmp._id}`, payload, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPut(`/employees/${editingEmp._id}`, payload);
 
       if (res) {
         Alert.alert('Details Saved', `Updated details for ${editName} (Token #${editingEmp.tokenNo}).`);

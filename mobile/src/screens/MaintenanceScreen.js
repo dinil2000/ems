@@ -9,8 +9,8 @@ import {
   Alert,
   RefreshControl,
 } from 'react-native';
-import axios from 'axios';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPost } from '../config/api';
+import { formatDate } from '../utils/dateUtils';
 
 export default function MaintenanceScreen({ user, onBack }) {
   const [alerts, setAlerts] = useState([]);
@@ -23,15 +23,9 @@ export default function MaintenanceScreen({ user, onBack }) {
   const fetchAlerts = async () => {
     setLoading(true);
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/maintenance`, { timeout: 6000 });
-          if (res.data) {
-            setAlerts(res.data);
-          }
-          break;
-        } catch (e) {}
+      const res = await apiGet('/maintenance');
+      if (res && res.data) {
+        setAlerts(res.data);
       }
     } catch (err) {
       console.error('Maintenance alerts fetch error:', err);
@@ -54,17 +48,10 @@ export default function MaintenanceScreen({ user, onBack }) {
   const handleWorkerRequestCleaning = async (id, machineId) => {
     setActionLoading(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/maintenance/request-completion/${id}`, {
-            tokenNo: user.employeeToken,
-            name: user.employeeProfile?.name || 'Operator',
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPost(`/maintenance/request-completion/${id}`, {
+        tokenNo: user.employeeToken,
+        name: user.employeeProfile?.name || 'Operator',
+      });
 
       if (res) {
         Alert.alert('Request Sent', res.data.message);
@@ -83,17 +70,10 @@ export default function MaintenanceScreen({ user, onBack }) {
   const handleSupervisorApproveCleaning = async (id, machineId) => {
     setActionLoading(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/maintenance/approve/${id}`, {
-            supervisorToken: user.employeeToken,
-            supervisorName: user.employeeProfile?.name || 'Supervisor',
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPost(`/maintenance/approve/${id}`, {
+        supervisorToken: user.employeeToken,
+        supervisorName: user.employeeProfile?.name || 'Supervisor',
+      });
 
       if (res) {
         Alert.alert('Verified & Approved', res.data.message);
@@ -112,14 +92,7 @@ export default function MaintenanceScreen({ user, onBack }) {
   const handleSupervisorRejectCleaning = async (id, machineId) => {
     setActionLoading(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/maintenance/reject/${id}`, {}, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPost(`/maintenance/reject/${id}`, {});
 
       if (res) {
         Alert.alert('Rejected', res.data.message);
@@ -190,7 +163,7 @@ export default function MaintenanceScreen({ user, onBack }) {
 
                 <View style={styles.metaBox}>
                   <Text style={styles.metaText}>
-                    Due: <Text style={{ color: '#f8fafc', fontWeight: 'bold' }}>{new Date(alert.nextDueDate).toLocaleDateString()}</Text>
+                    Due: <Text style={{ color: '#f8fafc', fontWeight: 'bold' }}>{formatDate(alert.nextDueDate)}</Text>
                   </Text>
                   <Text style={styles.metaText}>
                     Every <Text style={{ color: '#f8fafc', fontWeight: 'bold' }}>{alert.frequencyDays} Days</Text>

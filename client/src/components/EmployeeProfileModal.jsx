@@ -20,20 +20,9 @@ import {
   MapPin,
   AlertCircle
 } from 'lucide-react';
+import { EMPLOYEE_MACHINE_OPTIONS as availableMachinesList } from '../constants/machines';
+import { formatDate, formatTime } from '../utils/dateUtils';
 
-const availableMachinesList = [
-  { id: '700,705', name: 'Winding 700/705', unit: 'Unit 2' },
-  { id: '701', name: 'Winding 701', unit: 'Unit 2' },
-  { id: '710', name: 'Testing 710', unit: 'Unit 2' },
-  { id: '711', name: 'Testing 711', unit: 'Unit 2' },
-  { id: '765(1)', name: 'Metalizing 765(1)', unit: 'Unit 2' },
-  { id: '765(2)', name: 'Metalizing 765(2)', unit: 'Unit 2' },
-  { id: '766', name: 'Metalizing 766', unit: 'Unit 2' },
-  { id: '0450', name: 'Winding 0450', unit: 'Unit 1' },
-  { id: '0460', name: 'Winding 0460', unit: 'Unit 1' },
-  { id: '0480', name: 'Testing 0480', unit: 'Unit 1' },
-  { id: '0470', name: 'Metalizing 0470', unit: 'Unit 1' },
-];
 
 const EmployeeProfileModal = ({ isOpen, onClose, employee, tokenNo, onEmployeeUpdated }) => {
   const { user, API_BASE } = useContext(AuthContext);
@@ -565,7 +554,7 @@ const EmployeeProfileModal = ({ isOpen, onClose, employee, tokenNo, onEmployeeUp
                       </div>
                       <div>
                         <span style={{ color: '#94a3b8' }}>Registered Since: </span>
-                        <strong>{empData?.createdAt ? new Date(empData.createdAt).toLocaleDateString() : 'N/A'}</strong>
+                        <strong>{empData?.createdAt ? formatDate(empData.createdAt) : 'N/A'}</strong>
                       </div>
                     </div>
                   </div>
@@ -628,15 +617,10 @@ const EmployeeProfileModal = ({ isOpen, onClose, employee, tokenNo, onEmployeeUp
                     </thead>
                     <tbody>
                       {attendanceLogs.map(att => {
-                        const dateStr = att.date ? new Date(att.date).toLocaleDateString('en-IN', {
-                          weekday: 'short',
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric'
-                        }) : 'N/A';
+                        const dateStr = att.date ? formatDate(att.date) : 'N/A';
+                        const inTime = att.punchIn ? formatTime(att.punchIn) : '—';
+                        const outTime = att.punchOut ? formatTime(att.punchOut) : 'On Shift';
 
-                        const inTime = att.punchIn ? new Date(att.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
-                        const outTime = att.punchOut ? new Date(att.punchOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'On Shift';
 
                         return (
                           <tr key={att._id}>

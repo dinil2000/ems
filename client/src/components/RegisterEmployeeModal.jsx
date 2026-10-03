@@ -2,20 +2,8 @@ import React, { useState, useContext } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import { UserPlus, CheckSquare, Square, X, Calculator, ShieldCheck } from 'lucide-react';
 
-const MPP_MACHINES = [
-  { id: '700', name: 'Winding Machine #700', cat: 'Winding' },
-  { id: '705', name: 'Winding Machine #705', cat: 'Winding' },
-  { id: '701', name: 'Winding Machine #701', cat: 'Winding' },
-  { id: '0450', name: 'Winding Machine #0450', cat: 'Winding' },
-  { id: '0460', name: 'Winding Machine #0460', cat: 'Winding' },
-  { id: '0480', name: 'Testing Machine #0480', cat: 'Testing' },
-  { id: '710', name: 'Testing Machine #710', cat: 'Testing' },
-  { id: '711', name: 'Testing Machine #711', cat: 'Testing' },
-  { id: '0470', name: 'Metalizing Machine #0470', cat: 'Metalizing' },
-  { id: '765(1)', name: 'Metalizing Machine #765(1)', cat: 'Metalizing' },
-  { id: '765(2)', name: 'Metalizing Machine #765(2)', cat: 'Metalizing' },
-  { id: '766', name: 'Metalizing Machine #766', cat: 'Metalizing' },
-];
+import { MPP_MACHINES } from '../constants/machines';
+
 
 const RegisterEmployeeModal = ({ isOpen, onClose, onSuccess }) => {
   const { register } = useContext(AuthContext);

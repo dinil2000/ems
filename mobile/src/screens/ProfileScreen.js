@@ -10,24 +10,9 @@ import {
   ScrollView,
   SafeAreaView,
 } from 'react-native';
-import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { getApiUrlList } from '../config/api';
-
-const MPP_MACHINES = [
-  { id: '700', name: 'Winding #700', cat: 'Winding' },
-  { id: '705', name: 'Winding #705', cat: 'Winding' },
-  { id: '701', name: 'Winding #701', cat: 'Winding' },
-  { id: '0450', name: 'Winding #0450', cat: 'Winding' },
-  { id: '0460', name: 'Winding #0460', cat: 'Winding' },
-  { id: '0480', name: 'Testing #0480', cat: 'Testing' },
-  { id: '710', name: 'Testing #710', cat: 'Testing' },
-  { id: '711', name: 'Testing #711', cat: 'Testing' },
-  { id: '0470', name: 'Metalizing #0470', cat: 'Metalizing' },
-  { id: '765(1)', name: 'Metalizing #765(1)', cat: 'Metalizing' },
-  { id: '765(2)', name: 'Metalizing #765(2)', cat: 'Metalizing' },
-  { id: '766', name: 'Metalizing #766', cat: 'Metalizing' },
-];
+import { apiPost, apiPut } from '../config/api';
+import { MPP_MACHINES } from '../constants/machines';
 
 export default function ProfileScreen({ user, onBack, onNavigate, onUserUpdate }) {
   const profile = user?.employeeProfile || {};
@@ -59,21 +44,14 @@ export default function ProfileScreen({ user, onBack, onNavigate, onUserUpdate }
   const handleSaveProfile = async () => {
     setLoading(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.put(`${url}/employees/${user.employeeProfile?._id || user.employeeToken}`, {
-            name,
-            qualification,
-            experienceYears: parseInt(experienceYears) || 0,
-            dailyRate: parseFloat(dailyRate) || 825.94,
-            gender,
-            machineExpertise,
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPut(`/employees/${user.employeeProfile?._id || user.employeeToken}`, {
+        name,
+        qualification,
+        experienceYears: parseInt(experienceYears) || 0,
+        dailyRate: parseFloat(dailyRate) || 825.94,
+        gender,
+        machineExpertise,
+      });
 
       if (res) {
         const updatedUser = {
@@ -113,18 +91,11 @@ export default function ProfileScreen({ user, onBack, onNavigate, onUserUpdate }
 
     setLoading(true);
     try {
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/auth/change-password`, {
-            tokenNo: user.employeeToken,
-            currentPassword,
-            newPassword,
-          }, { timeout: 6000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPost('/auth/change-password', {
+        tokenNo: user.employeeToken,
+        currentPassword,
+        newPassword,
+      });
 
       if (res) {
         Alert.alert('Success', res.data.message);

@@ -2,29 +2,8 @@ import React, { useState, useEffect, useContext, useRef } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import axios from 'axios';
 import { Clock, Play, Square, ShieldAlert, Navigation, Trash2 } from 'lucide-react';
-
-const KELTRON_KANNUR_COORDS = {
-  latitude: 11.983878,
-  longitude: 75.374253,
-  name: 'Keltron Component Complex Ltd (Dharmasala, Kalliassery)',
-  radiusMeters: 300
-};
-
-// Calculate Haversine distance in meters
-const calculateDistanceInMeters = (lat1, lon1, lat2, lon2) => {
-  const R = 6371e3;
-  const φ1 = (lat1 * Math.PI) / 180;
-  const φ2 = (lat2 * Math.PI) / 180;
-  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
-  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return Math.round(R * c);
-};
+import { calculateDistanceToKeltron, KELTRON_KANNUR_GEOFENCE, isWithinKeltronGeofence } from '../utils/geofence';
+import { formatDate, formatTime } from '../utils/dateUtils';
 
 const PunchWidget = ({ onPunchUpdate }) => {
   const { user, API_BASE } = useContext(AuthContext);
@@ -35,14 +14,15 @@ const PunchWidget = ({ onPunchUpdate }) => {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
 
-  // Automated Geofencing Auto-Punch Settings (300 Meters)
+  // Automated Geofencing Auto-Punch Settings (500 Meters)
   const [autoPunchEnabled, setAutoPunchEnabled] = useState(true);
   const [userCoords, setUserCoords] = useState(null);
   const [distanceToKeltron, setDistanceToKeltron] = useState(null);
-  const [geoStatus, setGeoStatus] = useState('Acquiring live GPS geofence (300m radius)...');
+  const [geoStatus, setGeoStatus] = useState('Acquiring live GPS geofence (500m radius)...');
   const [autoPunchLog, setAutoPunchLog] = useState('');
 
   const tokenNo = user?.employeeToken || '8709';
+
   const prevInsideRef = useRef(null);
 
   useEffect(() => {
@@ -97,37 +77,38 @@ const PunchWidget = ({ onPunchUpdate }) => {
         const lng = pos.coords.longitude;
         setUserCoords({ latitude: lat, longitude: lng });
 
-        const dist = calculateDistanceInMeters(lat, lng, KELTRON_KANNUR_COORDS.latitude, KELTRON_KANNUR_COORDS.longitude);
+        const dist = calculateDistanceToKeltron(lat, lng);
         setDistanceToKeltron(dist);
 
-        const isInside300m = dist <= KELTRON_KANNUR_COORDS.radiusMeters;
+        const isInside500m = dist <= KELTRON_KANNUR_GEOFENCE.radius;
 
-        if (isInside300m) {
-          setGeoStatus(`📍 Inside 300m Perimeter (${dist}m from Keltron Plant)`);
+        if (isInside500m) {
+          setGeoStatus(`📍 Inside 500m Perimeter (${dist}m from Keltron Plant)`);
         } else {
-          setGeoStatus(`📍 ${dist}m from Plant (300m Geofence Active)`);
+          setGeoStatus(`📍 ${dist}m from Plant (500m Geofence Active)`);
         }
 
-        // Automatic Punch Trigger for 300m Perimeter
+        // Automatic Punch Trigger for 500m Perimeter
         if (autoPunchEnabled && empStatus !== 'Pending Approval') {
-          if (isInside300m && prevInsideRef.current === false && !activePunch) {
-            setAutoPunchLog(`⚡ Auto-Punched In! Entered 300m boundary (${dist}m)`);
+          if (isInside500m && prevInsideRef.current === false && !activePunch) {
+            setAutoPunchLog(`⚡ Auto-Punched In! Entered 500m boundary (${dist}m)`);
             handlePunchIn(lat, lng, true);
-          } else if (!isInside300m && prevInsideRef.current === true && activePunch) {
-            setAutoPunchLog(`⚡ Auto-Punched Out! Left 300m boundary (${dist}m)`);
+          } else if (!isInside500m && prevInsideRef.current === true && activePunch) {
+            setAutoPunchLog(`⚡ Auto-Punched Out! Left 500m boundary (${dist}m)`);
             handlePunchOut(lat, lng, true);
           }
         }
 
-        prevInsideRef.current = isInside300m;
+        prevInsideRef.current = isInside500m;
       },
       (err) => {
-        setGeoStatus('📍 GPS Geofence Active (Target 11.9838°N, 75.3742°E, Radius: 300m)');
+        setGeoStatus(`📍 GPS Geofence Active (Target ${KELTRON_KANNUR_GEOFENCE.latitude}°N, ${KELTRON_KANNUR_GEOFENCE.longitude}°E, Radius: 500m)`);
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
+
   }, [autoPunchEnabled, activePunch, empStatus]);
 
   const handlePunchIn = async (overrideLat, overrideLng, isAuto = false) => {
@@ -321,7 +302,7 @@ const PunchWidget = ({ onPunchUpdate }) => {
           {time.toLocaleTimeString()}
         </div>
         <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '0.1rem' }}>
-          {time.toLocaleDateString('en-IN', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+          {formatDate(time, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
         </div>
       </div>
 
@@ -336,14 +317,15 @@ const PunchWidget = ({ onPunchUpdate }) => {
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
             <span>Punch In Time:</span>
-            <strong>{new Date(activePunch.punchIn).toLocaleTimeString()}</strong>
+            <strong>{formatTime(activePunch.punchIn)}</strong>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.25rem' }}>
             <span>Geofence Status:</span>
-            <span style={{ color: '#34d399', fontWeight: 600 }}>📍 300m Plant Perimeter Verified</span>
+            <span style={{ color: '#34d399', fontWeight: 600 }}>📍 500m Plant Perimeter Verified</span>
           </div>
         </div>
       )}
+
 
       {message && (
         <div style={{
@@ -425,7 +407,7 @@ const PunchWidget = ({ onPunchUpdate }) => {
         {recentRecords.length > 0 ? (
           <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
             {recentRecords.map(att => {
-              const dateLabel = new Date(att.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+              const dateLabel = formatDate(att.date, { day: '2-digit', month: 'short' });
               return (
                 <div key={att._id} style={{
                   display: 'flex',
@@ -437,10 +419,10 @@ const PunchWidget = ({ onPunchUpdate }) => {
                 }}>
                   <span style={{ color: '#cbd5e1' }}>{dateLabel}</span>
                   <span style={{ color: '#34d399' }}>
-                    {att.punchIn ? new Date(att.punchIn).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-'}
+                    {att.punchIn ? formatTime(att.punchIn) : '-'}
                   </span>
                   <span style={{ color: '#38bdf8' }}>
-                    {att.punchOut ? new Date(att.punchOut).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'On Shift'}
+                    {att.punchOut ? formatTime(att.punchOut) : 'On Shift'}
                   </span>
                   <span style={{ color: '#f8fafc', fontWeight: 600 }}>
                     {att.totalHours || '-'}h
@@ -448,6 +430,7 @@ const PunchWidget = ({ onPunchUpdate }) => {
                   <span style={{ color: att.overtimeHours > 0 ? '#fbbf24' : '#64748b', fontWeight: 600 }}>
                     OT:{att.overtimeHours || 0}h
                   </span>
+
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
                     <span className={`badge ${att.status === 'Present' ? 'badge-emerald' : 'badge-amber'}`} style={{ fontSize: '0.65rem', padding: '0.1rem 0.3rem' }}>
                       {att.status === 'Present' ? 'P' : att.status === 'In Progress' ? 'IN' : 'L'}

@@ -12,24 +12,9 @@ import {
   Modal,
   Image,
 } from 'react-native';
-import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { VERCEL_CLOUD_API, getApiUrlList } from '../config/api';
-
-const MPP_MACHINES = [
-  { id: '700', name: 'Winding #700', cat: 'Winding' },
-  { id: '705', name: 'Winding #705', cat: 'Winding' },
-  { id: '701', name: 'Winding #701', cat: 'Winding' },
-  { id: '0450', name: 'Winding #0450', cat: 'Winding' },
-  { id: '0460', name: 'Winding #0460', cat: 'Winding' },
-  { id: '0480', name: 'Testing #0480', cat: 'Testing' },
-  { id: '710', name: 'Testing #710', cat: 'Testing' },
-  { id: '711', name: 'Testing #711', cat: 'Testing' },
-  { id: '0470', name: 'Metalizing #0470', cat: 'Metalizing' },
-  { id: '765(1)', name: 'Metalizing #765(1)', cat: 'Metalizing' },
-  { id: '765(2)', name: 'Metalizing #765(2)', cat: 'Metalizing' },
-  { id: '766', name: 'Metalizing #766', cat: 'Metalizing' },
-];
+import { VERCEL_CLOUD_API, apiPost } from '../config/api';
+import { MPP_MACHINES } from '../constants/machines';
 
 export default function LoginScreen({ onLoginSuccess }) {
   const [tokenOrEmail, setTokenOrEmail] = useState('');
@@ -88,38 +73,27 @@ export default function LoginScreen({ onLoginSuccess }) {
     }
 
     setLoading(true);
-    let success = false;
-    let errMessage = '';
+    try {
+      const res = await apiPost('/auth/login', {
+        tokenOrEmail,
+        password,
+      }, { timeout: 10000 });
 
-    const urlList = await getApiUrlList();
-    const targetUrls = [serverIp, ...urlList.filter(u => u !== serverIp)];
-
-    for (const url of targetUrls) {
-      try {
-        const res = await axios.post(`${url}/auth/login`, {
-          tokenOrEmail,
-          password,
-        }, { timeout: 10000 });
-
+      if (res && res.data) {
         const { token, user } = res.data;
         await AsyncStorage.setItem('ems_token', token);
         await AsyncStorage.setItem('ems_user', JSON.stringify(user));
-        await AsyncStorage.setItem('ems_active_api_url', url);
-
-        success = true;
         setLoading(false);
         onLoginSuccess(user);
-        break;
-      } catch (err) {
-        errMessage = err.response?.data?.message || err.message;
+      } else {
+        setLoading(false);
+        Alert.alert('Login Error', 'Unable to connect to cloud server.');
       }
-    }
-
-    if (!success) {
+    } catch (err) {
       setLoading(false);
       Alert.alert(
         'Login Error',
-        `Unable to connect to cloud server:\n${errMessage}`
+        `Unable to connect to cloud server:\n${err.response?.data?.message || err.message}`
       );
     }
   };
@@ -166,14 +140,7 @@ export default function LoginScreen({ onLoginSuccess }) {
         role: 'Employee'
       };
 
-      const urls = await getApiUrlList();
-      let res = null;
-      for (const url of urls) {
-        try {
-          res = await axios.post(`${url}/auth/register`, payload, { timeout: 8000 });
-          if (res) break;
-        } catch (e) {}
-      }
+      const res = await apiPost('/auth/register', payload, { timeout: 8000 });
 
       if (res) {
         Alert.alert(

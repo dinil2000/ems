@@ -19,21 +19,9 @@ import {
   Check,
   Cpu
 } from 'lucide-react';
+import { MPP_MACHINES as MACHINES_LIST } from '../constants/machines';
+import { formatDate, formatTime } from '../utils/dateUtils';
 
-const MACHINES_LIST = [
-  { id: '700', name: 'Winding Machine #700', unit: 'Unit 2', cat: 'Winding' },
-  { id: '705', name: 'Winding Machine #705', unit: 'Unit 2', cat: 'Winding' },
-  { id: '701', name: 'Winding Machine #701', unit: 'Unit 2', cat: 'Winding' },
-  { id: '710', name: 'Testing Machine #710', unit: 'Unit 2', cat: 'Testing' },
-  { id: '711', name: 'Testing Machine #711', unit: 'Unit 2', cat: 'Testing' },
-  { id: '765(1)', name: 'Metalizing Machine #765(1)', unit: 'Unit 2', cat: 'Metalizing' },
-  { id: '765(2)', name: 'Metalizing Machine #765(2)', unit: 'Unit 2', cat: 'Metalizing' },
-  { id: '766', name: 'Metalizing Machine #766', unit: 'Unit 2', cat: 'Metalizing' },
-  { id: '0450', name: 'Winding Machine #0450', unit: 'Unit 1', cat: 'Winding' },
-  { id: '0460', name: 'Winding Machine #0460', unit: 'Unit 1', cat: 'Winding' },
-  { id: '0470', name: 'Metalizing Machine #0470', unit: 'Unit 1', cat: 'Metalizing' },
-  { id: '0480', name: 'Testing Machine #0480', unit: 'Unit 1', cat: 'Testing' },
-];
 
 const MachineLogBookPage = () => {
   const { user, API_BASE } = useContext(AuthContext);
@@ -496,11 +484,12 @@ const MachineLogBookPage = () => {
               </thead>
               <tbody>
                 {filteredLogs.map(log => {
-                  const dateStr = log.date ? new Date(log.date).toLocaleDateString('en-IN', {
+                  const dateStr = log.date ? formatDate(log.date, {
                     day: '2-digit',
                     month: 'short',
                     year: 'numeric'
                   }) : 'N/A';
+
 
                   const isCreator = user?.employeeToken === log.operatorToken;
                   const canVerify = isSupervisorOrAdmin && log.status === 'Pending Approval';

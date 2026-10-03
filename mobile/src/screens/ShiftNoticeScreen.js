@@ -9,8 +9,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import axios from 'axios';
-import { getApiUrlList } from '../config/api';
+import { apiGet, apiPost } from '../config/api';
 
 export default function ShiftNoticeScreen({ user, onBack }) {
   const [selectedUnit, setSelectedUnit] = useState('Unit 2');
@@ -22,16 +21,10 @@ export default function ShiftNoticeScreen({ user, onBack }) {
   const fetchRosters = async () => {
     setLoading(true);
     try {
-      const urls = await getApiUrlList();
-      for (const url of urls) {
-        try {
-          const res = await axios.get(`${url}/shifts/all`, { timeout: 6000 });
-          if (res.data && res.data.length > 0) {
-            setRosterList(res.data);
-            setCurrentIndex(0);
-          }
-          break;
-        } catch (e) {}
+      const res = await apiGet('/shifts/all');
+      if (res && res.data && res.data.length > 0) {
+        setRosterList(res.data);
+        setCurrentIndex(0);
       }
     } catch (err) {
       console.error('Error fetching rosters:', err);
@@ -55,19 +48,12 @@ export default function ShiftNoticeScreen({ user, onBack }) {
           onPress: async () => {
             setGenerating(true);
             try {
-              const urls = await getApiUrlList();
-              let res = null;
-              for (const url of urls) {
-                try {
-                  res = await axios.post(`${url}/shifts/auto-generate`, {
-                    requesterRole: user?.role,
-                  }, { timeout: 8000 });
-                  if (res) break;
-                } catch (e) {}
-              }
+              const res = await apiPost('/shifts/auto-generate', {
+                requesterRole: user?.role,
+              });
 
               if (res) {
-                Alert.alert('Success', res.data.message);
+                Alert.alert('Success', res.data?.message || 'Shift notice generated successfully.');
                 await fetchRosters();
               } else {
                 Alert.alert('Error', 'Unable to trigger shift generation.');
