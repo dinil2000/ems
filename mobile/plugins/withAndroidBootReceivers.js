@@ -75,26 +75,6 @@ module.exports = function withAndroidBootReceivers(config) {
       notifReceiver.$['tools:replace'] = 'android:exported';
     }
 
-    // 3. LocationTaskService with foregroundServiceType="location" for Android 14+ stability
-    if (!application.service) {
-      application.service = [];
-    }
-    let locationService = application.service.find(
-      (s) => s.$ && (s.$['android:name'] === 'expo.modules.location.services.LocationTaskService' || s.$['android:name'] === '.LocationTaskService')
-    );
-    if (!locationService) {
-      locationService = {
-        $: {
-          'android:name': 'expo.modules.location.services.LocationTaskService',
-          'android:foregroundServiceType': 'location',
-          'android:exported': 'false',
-        },
-      };
-      application.service.push(locationService);
-    } else {
-      locationService.$['android:foregroundServiceType'] = 'location';
-    }
-
     return config;
   });
 };
