@@ -91,6 +91,7 @@ app.use('/api/attendance', require('./routes/attendance'));
 app.use('/api/payroll', require('./routes/payroll'));
 app.use('/api/maintenance', require('./routes/maintenance'));
 app.use('/api/machine-logs', require('./routes/machineLogs'));
+app.use('/api/mcp', require('./routes/mcp'));
 
 // OpenAPI Specification for ChatGPT & AI Actions
 app.get(['/api/openapi.json', '/openapi.json'], (req, res) => {
