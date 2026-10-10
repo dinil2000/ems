@@ -135,7 +135,7 @@ export default function MachineLogScreen({ user, onBack }) {
         remarks: formRemarks,
       };
 
-      const res = editingLogId
+      res = editingLogId
         ? await apiPut(`/machine-logs/${editingLogId}`, payload)
         : await apiPost('/machine-logs', payload);
 

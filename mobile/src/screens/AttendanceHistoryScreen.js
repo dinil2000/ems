@@ -126,16 +126,6 @@ export default function AttendanceHistoryScreen({ user, onBack }) {
   // ── Shift Distribution & Percentage Calculations ─────────────────────────
   const shiftStats = useMemo(() => calculateShiftStats(filteredRecords), [filteredRecords]);
 
-
-    return {
-      totalShifts,
-      totalWorkHours: parseFloat(totalWorkHours.toFixed(1)),
-      totalOTHours: parseFloat(totalOTHours.toFixed(1)),
-      onTimeRate: totalShifts > 0 ? Math.round((onTimeCount / totalShifts) * 100) : 100,
-      shifts,
-    };
-  }, [filteredRecords]);
-
   // ── Svg Donut Geometry ───────────────────────────────────────────────────
   const chartRadius = 60;
   const strokeWidth = 18;
