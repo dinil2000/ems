@@ -71,14 +71,15 @@ export const setupAlarmChannel = async () => {
       await Notifications.setNotificationChannelAsync(ALARM_CHANNEL_ID, {
         name: 'Keltron Shift Alarms',
         description: 'Scheduled alarm notifications for Punch-In and Punch-Out shift windows.',
-        importance: Notifications.AndroidImportance.HIGH,
-        vibrationPattern: [0, 250, 250, 250],
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 400, 250, 400],
         lightColor: '#0284c7',
         sound: 'default',
         enableLights: true,
         enableVibrate: true,
         showBadge: true,
-        lockscreenVisibility: 1,
+        lockscreenVisibility: 1, // Notifications.AndroidNotificationVisibility.PUBLIC
+        bypassDnd: true,
       });
     } catch (e) {
       console.log('[Alarm] Channel setup:', e.message);
@@ -205,13 +206,19 @@ export const ensureBackgroundLocationRunning = async () => {
 
     const isRunning = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => false);
     if (!isRunning) {
-      console.log('🚀 [Attendance Engine] Starting Native Background Location Service');
+      console.log('🚀 [Attendance Engine] Starting Native 24/7 Foreground Location Service');
       await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
         accuracy: Location.Accuracy.Balanced,
-        timeInterval: 30000,      // check every 30 seconds
-        distanceInterval: 25,     // or 25m movement
+        timeInterval: 15000,      // check every 15 seconds
+        distanceInterval: 20,     // or 20m movement
         pausesUpdatesAutomatically: false,
         showsBackgroundLocationIndicator: false,
+        foregroundService: {
+          notificationTitle: 'Keltron MPP EMS • 24/7 Attendance Service',
+          notificationBody: 'Plant geofence active (500m zone) — Automatic punch-in & out enabled',
+          notificationColor: '#0284c7',
+          killServiceOnDestroy: false,
+        },
       }).catch((startErr) => {
         console.log('[Attendance Engine] startLocationUpdatesAsync safe catch:', startErr.message);
       });

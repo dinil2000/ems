@@ -7,6 +7,20 @@
 // background service silently fails and auto-punch doesn't work.
 // ========================================================================
 
+// 0. Global Headless Exception Interceptor (Prevents OS force-closes in background)
+if (typeof global !== 'undefined' && global.ErrorUtils) {
+  try {
+    const defaultHandler = global.ErrorUtils.getGlobalHandler && global.ErrorUtils.getGlobalHandler();
+    global.ErrorUtils.setGlobalHandler((error, isFatal) => {
+      console.warn('🛡️ [Global Headless Interceptor] Intercepted async error (isFatal:', isFatal, '):', error?.message || error);
+      // In release background execution, do not crash the host Android service
+      if (__DEV__ && defaultHandler) {
+        defaultHandler(error, isFatal);
+      }
+    });
+  } catch (e) {}
+}
+
 // 1. Register all background tasks & shift alarm managers FIRST (before React loads)
 import './src/utils/shiftAlarmManager';
 import './src/utils/geofence';

@@ -39,6 +39,25 @@ export const KELTRON_KANNUR_GEOFENCE = {
 export const GEOFENCE_TASK_NAME = 'KELTRON_KANNUR_AUTOMATED_PUNCH_GEOFENCE';
 export const NOTIFICATION_CHANNEL_ID = 'keltron_autopunch_alerts';
 
+// ── Safe Position Poller with Guaranteed Clean Timeout ─────────────────────
+export const getPositionWithTimeout = async (timeoutMs = 6000) => {
+  let timerId = null;
+  try {
+    const timeoutPromise = new Promise((resolve) => {
+      timerId = setTimeout(() => resolve(null), timeoutMs);
+    });
+    const positionPromise = Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.Balanced,
+    }).catch(() => null);
+
+    return await Promise.race([positionPromise, timeoutPromise]);
+  } catch (e) {
+    return null;
+  } finally {
+    if (timerId) clearTimeout(timerId);
+  }
+};
+
 // ── Dedicated Shift Alarm Background Wake-Up Handler ───────────────────────
 export const handleShiftAlarmWakeup = async (action) => {
   try {
@@ -48,10 +67,7 @@ export const handleShiftAlarmWakeup = async (action) => {
     const isArrivalOrStart = action.includes('arrival') || action.includes('start') || action.includes('morning') || action.includes('afternoon');
     const isEndOrGrace = action.includes('end') || action.includes('grace') || action.includes('evening') || action.includes('night');
 
-    const loc = await Promise.race([
-      Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000)),
-    ]).catch(() => null);
+    const loc = await getPositionWithTimeout(8000);
 
     if (loc && loc.coords) {
       const lat = loc.coords.latitude;
@@ -106,6 +122,7 @@ export const setupNotificationChannel = async () => {
         enableVibrate: true,
         showBadge: true,
         lockscreenVisibility: 1, // PUBLIC — visible on lock screen
+        bypassDnd: true,
       });
     } catch (e) {
       console.log('[Geofence] Channel setup:', e.message);
@@ -179,8 +196,20 @@ export const performBackgroundAutoPunch = async (isPunchIn, lat, lng, isGeofence
       return;
     }
 
+    // Fast-path guard: avoid hammering server when state is already consistent
+    const localState = await AsyncStorage.getItem('ems_is_on_shift');
+    const isLocalOnShift = localState === 'true';
+
+    if (isPunchIn && isLocalOnShift) {
+      await AsyncStorage.setItem('ems_outside_consecutive_count', '0');
+      return;
+    }
+    if (!isPunchIn && !isLocalOnShift) {
+      return;
+    }
+
     // Check live shift status from server
-    let isCurrentlyOnShift = false;
+    let isCurrentlyOnShift = isLocalOnShift;
     try {
       const statusRes = await apiCallWithFailover('GET', `/attendance/employee/${tokenNo}`, null, { timeout: 4000 });
       if (statusRes.data && statusRes.data.length > 0) {
@@ -191,8 +220,7 @@ export const performBackgroundAutoPunch = async (isPunchIn, lat, lng, isGeofence
         isCurrentlyOnShift = Boolean(isSessionRecent && latest.punchIn && !latest.punchOut);
       }
     } catch (e) {
-      const localState = await AsyncStorage.getItem('ems_is_on_shift');
-      isCurrentlyOnShift = localState === 'true';
+      isCurrentlyOnShift = isLocalOnShift;
     }
 
     const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -297,10 +325,7 @@ TaskManager.defineTask(GEOFENCE_TASK_NAME, async ({ data, error }) => {
       let exitLng = KELTRON_KANNUR_GEOFENCE.longitude;
 
       try {
-        const freshLoc = await Promise.race([
-          Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 5000))
-        ]).catch(() => null);
+        const freshLoc = await getPositionWithTimeout(5000);
 
         if (freshLoc?.coords) {
           exitLat = freshLoc.coords.latitude;

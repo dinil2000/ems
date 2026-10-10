@@ -12,6 +12,7 @@ import {
   Linking,
   Platform,
   Modal,
+  AppState,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -34,6 +35,7 @@ import {
   evaluateShiftWindow,
   syncAlarmState,
   scheduleDailyShiftAlarms,
+  ensureBackgroundLocationRunning,
 } from '../utils/shiftAlarmManager';
 import BackgroundPermissionModal from '../components/BackgroundPermissionModal';
 
@@ -207,23 +209,26 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
   // Live Location Watcher with Hysteresis & Accuracy Filtering
   useEffect(() => {
     let subscriber = null;
+    let isCancelled = false;
     let outsideCounter = 0;
 
     const startLocationWatch = async () => {
       try {
         const perm = await Location.getForegroundPermissionsAsync().catch(() => ({ status: 'undetermined' }));
+        if (isCancelled) return;
         if (perm?.status !== 'granted') {
           setLocationStatus('📍 Location Permission Needed for Auto-Punch');
           return;
         }
 
-        subscriber = await Location.watchPositionAsync(
+        const sub = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
             timeInterval: 15000,
             distanceInterval: 20,
           },
           (loc) => {
+            if (isCancelled) return;
             try {
               if (!loc || !loc.coords) return;
               const accuracy = loc.coords.accuracy || 100;
@@ -293,6 +298,12 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
             }
           }
         ).catch(e => console.log('watchPositionAsync safe catch:', e.message));
+
+        if (isCancelled) {
+          sub?.remove();
+        } else {
+          subscriber = sub;
+        }
       } catch (err) {
         console.log('Location watch start error:', err.message);
       }
@@ -301,6 +312,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     startLocationWatch();
 
     return () => {
+      isCancelled = true;
       try {
         if (subscriber) subscriber.remove();
       } catch (e) {}
@@ -331,6 +343,22 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
 
   useEffect(() => {
     fetchStatus();
+  }, []);
+
+  // Self-healing AppState change listener: revive foreground service & refresh status when app is foregrounded
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        fetchStatus();
+        ensureBackgroundLocationRunning().catch(() => {});
+        scheduleDailyShiftAlarms().catch(() => {});
+      }
+    });
+    return () => {
+      try {
+        subscription.remove();
+      } catch (e) {}
+    };
   }, []);
 
   const handleRefresh = async () => {
