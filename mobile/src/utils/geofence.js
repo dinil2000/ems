@@ -22,6 +22,7 @@ import {
   syncAlarmState,
   scheduleDailyShiftAlarms,
   ensureBackgroundLocationRunning,
+  rescheduleAlarmForTomorrow,
   BACKGROUND_LOCATION_TASK,
 } from './shiftAlarmManager';
 
@@ -40,7 +41,7 @@ export const GEOFENCE_TASK_NAME = 'KELTRON_KANNUR_AUTOMATED_PUNCH_GEOFENCE';
 export const NOTIFICATION_CHANNEL_ID = 'keltron_autopunch_alerts';
 
 // ── Safe Position Poller with Guaranteed Clean Timeout ─────────────────────
-export const getPositionWithTimeout = async (timeoutMs = 6000) => {
+export const getPositionWithTimeout = async (timeoutMs = 5000) => {
   let timerId = null;
   try {
     const timeoutPromise = new Promise((resolve) => {
@@ -63,11 +64,15 @@ export const handleShiftAlarmWakeup = async (action) => {
   try {
     console.log(`⏰ [Alarm Wakeup Engine] Processing alarm action: ${action}`);
     await ensureBackgroundLocationRunning().catch(() => {});
+    if (rescheduleAlarmForTomorrow) {
+      await rescheduleAlarmForTomorrow(action).catch(() => {});
+    }
 
     const isArrivalOrStart = action.includes('arrival') || action.includes('start') || action.includes('morning') || action.includes('afternoon');
     const isEndOrGrace = action.includes('end') || action.includes('grace') || action.includes('evening') || action.includes('night');
 
-    const loc = await getPositionWithTimeout(8000);
+    // Safe position fetch with 5-second timeout and last-known fallback (PREVENTS HEADLESS TIMEOUT KILL)
+    const loc = (await getPositionWithTimeout(5000)) || (await Location.getLastKnownPositionAsync().catch(() => null));
 
     if (loc && loc.coords) {
       const lat = loc.coords.latitude;

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Keltron MPP EMS API",
-    "description": "API for Keltron Component Complex Limited (MPP Section) to query attendance, late punches, machine production logs, quality details, and salary records.",
-    "version": "1.0.0"
+    "description": "Comprehensive API & MCP Suite for Keltron Component Complex Limited (MPP Section) to query 360-degree employee dossiers, factory live attendance, late punches, machine production logs, quality details, official payslips, and shift rosters.",
+    "version": "2.0.0"
   },
   "servers": [
     {
@@ -12,6 +12,84 @@
     }
   ],
   "paths": {
+    "/mcp": {
+      "post": {
+        "operationId": "postMcpJsonRpc",
+        "summary": "Execute any MCP tool (get_employee_full_details, search_employees, get_today_attendance_roster, query_ems_data, get_worker_salary_payroll, etc.) via JSON-RPC 2.0",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "jsonrpc": { "type": "string", "example": "2.0" },
+                  "id": { "type": "integer", "example": 1 },
+                  "method": { "type": "string", "example": "tools/call" },
+                  "params": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string", "example": "get_employee_full_details" },
+                      "arguments": {
+                        "type": "object",
+                        "properties": {
+                          "identifier": { "type": "string", "example": "8356" }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "JSON-RPC 2.0 response with complete tool execution data" }
+        }
+      }
+    },
+    "/employees": {
+      "get": {
+        "operationId": "getAllEmployees",
+        "summary": "Get all employee profiles or filter by machine, status, qualification, or gender",
+        "parameters": [
+          { "name": "machine", "in": "query", "schema": { "type": "string" }, "description": "Filter by machine expertise" },
+          { "name": "status", "in": "query", "schema": { "type": "string" }, "description": "Filter by status ('Active', 'Pending Approval', etc.)" },
+          { "name": "type", "in": "query", "schema": { "type": "string" }, "description": "Employment type ('Permanent', 'Casual')" },
+          { "name": "gender", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "List of employee profiles" }
+        }
+      }
+    },
+    "/employees/{tokenNo}": {
+      "get": {
+        "operationId": "getEmployeeByToken",
+        "summary": "Get detailed profile of a specific worker by token number or ID",
+        "parameters": [
+          {
+            "name": "tokenNo",
+            "in": "path",
+            "required": true,
+            "description": "Employee token number (e.g. 8356)",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": { "description": "Employee profile details" }
+        }
+      }
+    },
+    "/attendance/today": {
+      "get": {
+        "operationId": "getTodayAttendanceRoster",
+        "summary": "Get real-time live factory floor attendance roster for today (who is inside plant, who punched out, who is late)",
+        "responses": {
+          "200": { "description": "Today's live attendance roster" }
+        }
+      }
+    },
     "/attendance/employee/{tokenNo}": {
       "get": {
         "operationId": "getWorkerAttendanceHistory",
@@ -22,25 +100,18 @@
             "in": "path",
             "required": true,
             "description": "Employee punching token number (e.g. 8356, 8709)",
-            "schema": {
-              "type": "string"
-            }
+            "schema": { "type": "string" }
           },
           {
             "name": "limit",
             "in": "query",
             "required": false,
             "description": "Number of recent attendance records to retrieve (default 30)",
-            "schema": {
-              "type": "integer",
-              "default": 30
-            }
+            "schema": { "type": "integer", "default": 30 }
           }
         ],
         "responses": {
-          "200": {
-            "description": "Attendance punch history records list"
-          }
+          "200": { "description": "Attendance punch history records list" }
         }
       }
     },
@@ -49,9 +120,31 @@
         "operationId": "getLatePunches",
         "summary": "Get list of workers who punched in late and require supervisor approval",
         "responses": {
-          "200": {
-            "description": "List of late punch-in records"
+          "200": { "description": "List of late punch-in records" }
+        }
+      }
+    },
+    "/payroll/slip/{tokenNo}": {
+      "get": {
+        "operationId": "getEmployeeSalarySlip",
+        "summary": "Get official authentic Keltron monthly salary slip: days worked by shift, daily basic rate, overtime pay, shift allowances, canteen & PF deductions, and net salary",
+        "parameters": [
+          {
+            "name": "tokenNo",
+            "in": "path",
+            "required": true,
+            "description": "Employee token number (e.g. 8356)",
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "description": "Month in YYYY-MM format (e.g. 2026-10)",
+            "schema": { "type": "string" }
           }
+        ],
+        "responses": {
+          "200": { "description": "Official Keltron salary slip calculation" }
         }
       }
     },
@@ -60,124 +153,41 @@
         "operationId": "getMachineProductionLogs",
         "summary": "Get machine logs, quality details, parts, ratings, and quantities produced",
         "parameters": [
-          {
-            "name": "operatorToken",
-            "in": "query",
-            "required": false,
-            "description": "Filter by operator token number (e.g. 8356)",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "machineId",
-            "in": "query",
-            "required": false,
-            "description": "Filter by machine ID (e.g. 700, 705, 710, 711, 765(1), 766, 0450)",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "date",
-            "in": "query",
-            "required": false,
-            "description": "Filter by date (YYYY-MM-DD)",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "description": "Filter by log quality status: 'Approved', 'Pending Approval', 'Rejected', or 'Needs Correction'",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "description": "Max number of logs to return (default 50)",
-            "schema": {
-              "type": "integer",
-              "default": 50
-            }
-          }
+          { "name": "operatorToken", "in": "query", "schema": { "type": "string" }, "description": "Filter by operator token number (e.g. 8356)" },
+          { "name": "machineId", "in": "query", "schema": { "type": "string" }, "description": "Filter by machine ID (e.g. 700, 705, 710, 711, 765(1), 766, 0450)" },
+          { "name": "date", "in": "query", "schema": { "type": "string" }, "description": "Filter by date (YYYY-MM-DD)" },
+          { "name": "status", "in": "query", "schema": { "type": "string" }, "description": "Filter by quality status ('Approved', 'Pending Approval', 'Rejected', 'Needs Correction')" },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 50 } }
         ],
         "responses": {
-          "200": {
-            "description": "Machine production and quality log records list"
-          }
+          "200": { "description": "Machine production and quality log records list" }
         }
       }
     },
-    "/employees": {
+    "/shifts/latest": {
       "get": {
-        "operationId": "getAllEmployees",
-        "summary": "Get all employee profiles (names, token numbers, departments, designations)",
+        "operationId": "getLatestShiftSchedule",
+        "summary": "Get current published shift schedule notice, shift in-charges, and machine allocations",
         "responses": {
-          "200": {
-            "description": "List of all employee profiles"
-          }
+          "200": { "description": "Latest published shift notice and allocations" }
         }
       }
     },
-    "/employees/{tokenNo}": {
+    "/maintenance": {
       "get": {
-        "operationId": "getEmployeeByToken",
-        "summary": "Get detailed profile of a specific worker by token number",
-        "parameters": [
-          {
-            "name": "tokenNo",
-            "in": "path",
-            "required": true,
-            "description": "Employee token number (e.g. 8356)",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "getMaintenanceAlerts",
+        "summary": "Get preventive maintenance cleaning alerts (Central Cleaning 2-week, General Machine Cleaning 1-month)",
         "responses": {
-          "200": {
-            "description": "Employee profile details"
-          }
+          "200": { "description": "List of maintenance and cleaning alerts" }
         }
       }
     },
-    "/payroll/calculate/{cycleId}": {
+    "/machines": {
       "get": {
-        "operationId": "getPayrollForCycle",
-        "summary": "Get calculated salary, working hours, and overtime breakdown for billing cycle (26th to 25th)",
-        "parameters": [
-          {
-            "name": "cycleId",
-            "in": "path",
-            "required": true,
-            "description": "Billing cycle identifier or 'current'",
-            "schema": {
-              "type": "string",
-              "default": "current"
-            }
-          }
-        ],
+        "operationId": "getAllMachines",
+        "summary": "List all 12 production machines with operational statuses and cleaning history",
         "responses": {
-          "200": {
-            "description": "Payroll and salary calculation summary"
-          }
-        }
-      }
-    },
-    "/shifts": {
-      "get": {
-        "operationId": "getShiftSchedules",
-        "summary": "Get shift rosters and schedule notices for workers and machines",
-        "responses": {
-          "200": {
-            "description": "Shift schedule notices"
-          }
+          "200": { "description": "List of machines" }
         }
       }
     }

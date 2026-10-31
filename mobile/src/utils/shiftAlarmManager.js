@@ -209,8 +209,8 @@ export const ensureBackgroundLocationRunning = async () => {
       console.log('🚀 [Attendance Engine] Starting Native 24/7 Foreground Location Service');
       await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
         accuracy: Location.Accuracy.Balanced,
-        timeInterval: 15000,      // check every 15 seconds
-        distanceInterval: 20,     // or 20m movement
+        timeInterval: 30000,      // check every 30 seconds (preserves battery, prevents OS kills)
+        distanceInterval: 30,     // or 30m movement
         pausesUpdatesAutomatically: false,
         showsBackgroundLocationIndicator: false,
         foregroundService: {
@@ -240,18 +240,167 @@ export const syncAlarmState = async (isPunchedIn) => {
   }
 };
 
-let isAlarmsScheduled = false;
+export const ALL_SHIFT_ALARMS = [
+  // ── Shift 1 (07:00 AM – 03:00 PM) ───────────────────────────
+  {
+    id: 'shift_1_arrival_0630',
+    title: '⏰ Keltron Shift 1 Reminder: 07:00 AM',
+    body: '30-min arrival window open (06:30 AM). Entering the 500m zone will auto punch in.',
+    hour: 6,
+    minute: 30,
+  },
+  {
+    id: 'shift_1_start_0700',
+    title: '🔔 Shift 1 Started: 07:00 AM',
+    body: 'Shift 1 is in progress. Auto Punch-In is active as you enter the plant.',
+    hour: 7,
+    minute: 0,
+  },
+  {
+    id: 'shift_1_end_1500',
+    title: '⏰ Shift 1 Completed: 03:00 PM',
+    body: 'Shift 1 ended. Auto Punch-Out will record when you leave the plant.',
+    hour: 15,
+    minute: 0,
+  },
+  {
+    id: 'shift_1_grace_1530',
+    title: '🔔 Shift 1 Departure Window: 03:30 PM',
+    body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
+    hour: 15,
+    minute: 30,
+  },
+
+  // ── General Shift (08:30 AM – 04:30 PM) ──────────────────────
+  {
+    id: 'general_arrival_0800',
+    title: '⏰ Keltron General Shift Reminder: 08:30 AM',
+    body: '30-min arrival window open (08:00 AM). Entering the 500m zone will auto punch in.',
+    hour: 8,
+    minute: 0,
+  },
+  {
+    id: 'general_start_0830',
+    title: '🔔 General Shift Started: 08:30 AM',
+    body: 'General Shift is in progress. Auto Punch-In is active as you enter the plant.',
+    hour: 8,
+    minute: 30,
+  },
+  {
+    id: 'general_end_1630',
+    title: '⏰ General Shift Completed: 04:30 PM',
+    body: 'General Shift ended. Auto Punch-Out will record when you leave the plant.',
+    hour: 16,
+    minute: 30,
+  },
+  {
+    id: 'general_grace_1700',
+    title: '🔔 General Shift Departure Window: 05:00 PM',
+    body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
+    hour: 17,
+    minute: 0,
+  },
+
+  // ── Shift 2 (03:00 PM – 11:00 PM) ───────────────────────────
+  {
+    id: 'shift_2_arrival_1430',
+    title: '⏰ Keltron Shift 2 Reminder: 03:00 PM',
+    body: '30-min arrival window open (02:30 PM). Entering the 500m zone will auto punch in.',
+    hour: 14,
+    minute: 30,
+  },
+  {
+    id: 'shift_2_start_1500',
+    title: '🔔 Shift 2 Started: 03:00 PM',
+    body: 'Shift 2 is in progress. Auto Punch-In is active as you enter the plant.',
+    hour: 15,
+    minute: 0,
+  },
+  {
+    id: 'shift_2_end_2300',
+    title: '⏰ Shift 2 Completed: 11:00 PM',
+    body: 'Shift 2 ended. Auto Punch-Out will record when you leave the plant.',
+    hour: 23,
+    minute: 0,
+  },
+  {
+    id: 'shift_2_grace_2330',
+    title: '🔔 Shift 2 Departure Window: 11:30 PM',
+    body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
+    hour: 23,
+    minute: 30,
+  },
+
+  // ── Shift 3 / Night Shift (11:00 PM – 07:00 AM) ─────────────
+  {
+    id: 'shift_3_arrival_2230',
+    title: '⏰ Keltron Night Shift Reminder: 11:00 PM',
+    body: '30-min arrival window open (10:30 PM). Entering the 500m zone will auto punch in.',
+    hour: 22,
+    minute: 30,
+  },
+  {
+    id: 'shift_3_start_2300',
+    title: '🔔 Night Shift Started: 11:00 PM',
+    body: 'Night Shift is in progress. Auto Punch-In is active as you enter the plant.',
+    hour: 23,
+    minute: 0,
+  },
+  {
+    id: 'shift_3_end_0700',
+    title: '⏰ Night Shift Completed: 07:00 AM',
+    body: 'Night Shift ended. Auto Punch-Out will record when you leave the plant.',
+    hour: 7,
+    minute: 0,
+  },
+  {
+    id: 'shift_3_grace_0730',
+    title: '🔔 Night Shift Departure Window: 07:30 AM',
+    body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
+    hour: 7,
+    minute: 30,
+  },
+];
+
+// Helper: compute exact upcoming Date for an alarm to force Android AlarmManager setExactAndAllowWhileIdle()
+export const getNextAlarmOccurrence = (hour, minute) => {
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0, 0);
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target;
+};
+
+// Reschedule next exact occurrence after an alarm fires
+export const rescheduleAlarmForTomorrow = async (alarmId) => {
+  try {
+    const alarm = ALL_SHIFT_ALARMS.find((a) => a.id === alarmId);
+    if (!alarm) return;
+    const nextDate = getNextAlarmOccurrence(alarm.hour, alarm.minute);
+    await Notifications.scheduleNotificationAsync({
+      identifier: alarm.id,
+      content: {
+        title: alarm.title,
+        body: alarm.body,
+        sound: 'default',
+        channelId: ALARM_CHANNEL_ID,
+        data: { action: alarm.id },
+      },
+      trigger: {
+        date: nextDate,
+        channelId: ALARM_CHANNEL_ID,
+      },
+    }).catch(() => {});
+  } catch (e) {}
+};
 
 // ── Schedule Daily Android Alarm Reminder Notifications ────────────────
-// Configures 16 deterministic alarms across all 4 shifts:
-// - 30 minutes before shift start (Arrival window opens)
-// - At shift start
-// - At shift end
-// - 30 minutes after shift end (Departure grace window / OT tracking)
+// Configures 16 deterministic exact alarms across all 4 shifts:
+// Uses concrete Date triggers so Android OS uses setExactAndAllowWhileIdle()
+// which guarantees on-time wakeup even in deep Doze mode without delays!
 export const scheduleDailyShiftAlarms = async () => {
-  if (isAlarmsScheduled) return;
   try {
-    // Check notification permission first to prevent crashing on Android 13+
     const notifPerm = await Notifications.getPermissionsAsync().catch(() => ({ status: 'undetermined' }));
     if (notifPerm?.status !== 'granted') {
       return;
@@ -259,139 +408,8 @@ export const scheduleDailyShiftAlarms = async () => {
 
     await setupAlarmChannel();
 
-    // Check if already scheduled to avoid unnecessary AlarmManager IPC calls
-    const existing = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
-    if (existing && existing.length >= 16) {
-      isAlarmsScheduled = true;
-      return;
-    }
-
-    isAlarmsScheduled = true;
-
-    // Schedule comprehensive recurring daily alarms for ALL shifts (16 alarms total):
-    const allShiftAlarms = [
-      // ── Shift 1 (07:00 AM – 03:00 PM) ───────────────────────────
-      {
-        id: 'shift_1_arrival_0630',
-        title: '⏰ Keltron Shift 1 Reminder: 07:00 AM',
-        body: '30-min arrival window open (06:30 AM). Entering the 500m zone will auto punch in.',
-        hour: 6,
-        minute: 30,
-      },
-      {
-        id: 'shift_1_start_0700',
-        title: '🔔 Shift 1 Started: 07:00 AM',
-        body: 'Shift 1 is in progress. Auto Punch-In is active as you enter the plant.',
-        hour: 7,
-        minute: 0,
-      },
-      {
-        id: 'shift_1_end_1500',
-        title: '⏰ Shift 1 Completed: 03:00 PM',
-        body: 'Shift 1 ended. Auto Punch-Out will record when you leave the plant.',
-        hour: 15,
-        minute: 0,
-      },
-      {
-        id: 'shift_1_grace_1530',
-        title: '🔔 Shift 1 Departure Window: 03:30 PM',
-        body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
-        hour: 15,
-        minute: 30,
-      },
-
-      // ── General Shift (08:30 AM – 04:30 PM) ──────────────────────
-      {
-        id: 'general_arrival_0800',
-        title: '⏰ Keltron General Shift Reminder: 08:30 AM',
-        body: '30-min arrival window open (08:00 AM). Entering the 500m zone will auto punch in.',
-        hour: 8,
-        minute: 0,
-      },
-      {
-        id: 'general_start_0830',
-        title: '🔔 General Shift Started: 08:30 AM',
-        body: 'General Shift is in progress. Auto Punch-In is active as you enter the plant.',
-        hour: 8,
-        minute: 30,
-      },
-      {
-        id: 'general_end_1630',
-        title: '⏰ General Shift Completed: 04:30 PM',
-        body: 'General Shift ended. Auto Punch-Out will record when you leave the plant.',
-        hour: 16,
-        minute: 30,
-      },
-      {
-        id: 'general_grace_1700',
-        title: '🔔 General Shift Departure Window: 05:00 PM',
-        body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
-        hour: 17,
-        minute: 0,
-      },
-
-      // ── Shift 2 (03:00 PM – 11:00 PM) ───────────────────────────
-      {
-        id: 'shift_2_arrival_1430',
-        title: '⏰ Keltron Shift 2 Reminder: 03:00 PM',
-        body: '30-min arrival window open (02:30 PM). Entering the 500m zone will auto punch in.',
-        hour: 14,
-        minute: 30,
-      },
-      {
-        id: 'shift_2_start_1500',
-        title: '🔔 Shift 2 Started: 03:00 PM',
-        body: 'Shift 2 is in progress. Auto Punch-In is active as you enter the plant.',
-        hour: 15,
-        minute: 0,
-      },
-      {
-        id: 'shift_2_end_2300',
-        title: '⏰ Shift 2 Completed: 11:00 PM',
-        body: 'Shift 2 ended. Auto Punch-Out will record when you leave the plant.',
-        hour: 23,
-        minute: 0,
-      },
-      {
-        id: 'shift_2_grace_2330',
-        title: '🔔 Shift 2 Departure Window: 11:30 PM',
-        body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
-        hour: 23,
-        minute: 30,
-      },
-
-      // ── Shift 3 / Night Shift (11:00 PM – 07:00 AM) ─────────────
-      {
-        id: 'shift_3_arrival_2230',
-        title: '⏰ Keltron Night Shift Reminder: 11:00 PM',
-        body: '30-min arrival window open (10:30 PM). Entering the 500m zone will auto punch in.',
-        hour: 22,
-        minute: 30,
-      },
-      {
-        id: 'shift_3_start_2300',
-        title: '🔔 Night Shift Started: 11:00 PM',
-        body: 'Night Shift is in progress. Auto Punch-In is active as you enter the plant.',
-        hour: 23,
-        minute: 0,
-      },
-      {
-        id: 'shift_3_end_0700',
-        title: '⏰ Night Shift Completed: 07:00 AM',
-        body: 'Night Shift ended. Auto Punch-Out will record when you leave the plant.',
-        hour: 7,
-        minute: 0,
-      },
-      {
-        id: 'shift_3_grace_0730',
-        title: '🔔 Night Shift Departure Window: 07:30 AM',
-        body: '30-min grace period ended. Leaving the plant will auto punch out. Overtime active if staying.',
-        hour: 7,
-        minute: 30,
-      },
-    ];
-
-    for (const alarm of allShiftAlarms) {
+    for (const alarm of ALL_SHIFT_ALARMS) {
+      const targetDate = getNextAlarmOccurrence(alarm.hour, alarm.minute);
       await Notifications.scheduleNotificationAsync({
         identifier: alarm.id,
         content: {
@@ -402,15 +420,13 @@ export const scheduleDailyShiftAlarms = async () => {
           data: { action: alarm.id },
         },
         trigger: {
+          date: targetDate,
           channelId: ALARM_CHANNEL_ID,
-          hour: alarm.hour,
-          minute: alarm.minute,
-          repeats: true,
         },
       }).catch((err) => console.log('Alarm schedule error:', err.message));
     }
 
-    console.log('⏰ [Alarm Manager] All 16 daily shift alarms scheduled with static identifiers.');
+    console.log('⏰ [Alarm Manager] All 16 daily shift alarms scheduled with exact Date triggers.');
   } catch (err) {
     console.log('[Alarm Manager] Error scheduling alarms:', err.message);
   }

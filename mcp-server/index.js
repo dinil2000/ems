@@ -3,78 +3,116 @@
  * Keltron MPP EMS — Model Context Protocol (MCP) Server
  * 
  * Provides live tools for AI assistants (ChatGPT, Claude Desktop, Cursor, Antigravity) to:
- * - Query worker attendance & punch logs (Punch In, Punch Out, Overtime, Geofence status)
- * - Check late punches and pending supervisor approvals
+ * - Query complete 360° employee dossier (profile, qualifications, daily rate, shift allocation, live attendance, payslip, machine logs)
+ * - Search employees by any criteria (qualification, machine, status, unit, type)
+ * - Live factory floor attendance roster & late punch tracking
  * - Retrieve machine production logs, parts, ratings, quantities, and quality inspection results
- * - Calculate salaries and billing cycle payroll
- * - Look up employee profiles and machine master data
+ * - Generate official Keltron MPP EMS monthly salary slip & deductions
+ * - Inspect shift rosters, machine allocations, and preventive maintenance alerts
+ * - Universal dynamic MongoDB query tool for unrestricted data access
  * 
- * Protocol: Model Context Protocol (MCP) JSON-RPC 2.0 over stdio
+ * Protocol: Model Context Protocol (MCP) JSON-RPC 2.0 over stdio & HTTP SSE
  */
 
 const readline = require('readline');
 const https = require('https');
+const http = require('http');
 
 const API_BASE = process.env.KELTRON_API_URL || 'https://mppems.vercel.app/api';
 
-// Helper for HTTP requests
-function apiRequest(endpoint, params = {}) {
-  return new Promise((resolve, reject) => {
-    let url = `${API_BASE}${endpoint}`;
-    const query = new URLSearchParams(params).toString();
-    if (query) url += `?${query}`;
-
-    https.get(url, (res) => {
-      let data = '';
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => {
-        try {
-          if (res.statusCode >= 200 && res.statusCode < 300) {
-            resolve(JSON.parse(data));
-          } else {
-            resolve({ error: `HTTP ${res.statusCode}: ${data}` });
-          }
-        } catch (e) {
-          resolve({ error: 'Failed to parse JSON response', raw: data });
-        }
-      });
-    }).on('error', (err) => {
-      resolve({ error: err.message });
-    });
-  });
-}
-
-// Machine list master data
-const MPP_MACHINES = [
-  { id: '700', name: 'Winding Machine 700', unit: 'Unit 2', type: 'Winding' },
-  { id: '705', name: 'Winding Machine 705', unit: 'Unit 2', type: 'Winding' },
-  { id: '701', name: 'Assembly Machine 701', unit: 'Unit 2', type: 'Assembly' },
-  { id: '710', name: 'Zinc Spray Machine 710', unit: 'Unit 2', type: 'Zinc Spray' },
-  { id: '711', name: 'Zinc Spray Machine 711', unit: 'Unit 2', type: 'Zinc Spray' },
-  { id: '765(1)', name: 'Sorting Machine 765(1)', unit: 'Unit 2', type: 'Sorting' },
-  { id: '765(2)', name: 'Sorting Machine 765(2)', unit: 'Unit 2', type: 'Sorting' },
-  { id: '766', name: 'Sorting Machine 766', unit: 'Unit 2', type: 'Sorting' },
-  { id: '0450', name: 'Element Testing 0450', unit: 'Unit 1', type: 'Testing' },
-  { id: '0460', name: 'Element Testing 0460', unit: 'Unit 1', type: 'Testing' },
-  { id: '0470', name: 'Element Testing 0470', unit: 'Unit 1', type: 'Testing' },
-  { id: '0480', name: 'Element Testing 0480', unit: 'Unit 1', type: 'Testing' },
-];
-
-// MCP Tool Definitions
+// ── MCP Tool Definitions ────────────────────────────────────────────────
 const TOOLS = [
   {
-    name: 'get_worker_attendance',
-    description: 'Retrieve real-time and historical punch-in and punch-out attendance records for any worker using their token number. Shows shift start, punch-in time, punch-out time, total worked hours, overtime (OT) hours, whether late, and geofence verification.',
+    name: 'get_employee_full_details',
+    description: 'Get an all-inclusive 360-degree dossier of any employee. Returns personal profile, qualifications, basic salary, daily rate, machine expertise, today\'s live punching status (inside/outside plant), current shift and machine roster assignment, 30-day attendance stats, calculated current month payslip with itemized deductions, recent machine production logs, and maintenance alerts. Accepts token number (e.g. "8356") or employee name (e.g. "Dinil Das").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        identifier: {
+          type: 'string',
+          description: 'Employee token number (e.g. "8356") or name (e.g. "Dinil Das", "Sujith")',
+        },
+      },
+      required: ['identifier'],
+    },
+  },
+  {
+    name: 'get_employee_profile',
+    description: 'Look up employee profile: full name, token number, qualification, experience, daily rate, basic salary, machine expertise, gender, unit (Unit 1 / Unit 2), status (Active, Pending Approval, etc.), and contact info. Accepts token number or name.',
     inputSchema: {
       type: 'object',
       properties: {
         tokenNo: {
           type: 'string',
-          description: 'The employee token number (e.g. "8356", "8709")',
+          description: 'Employee token number (e.g. "8356") or name',
+        },
+      },
+      required: ['tokenNo'],
+    },
+  },
+  {
+    name: 'search_employees',
+    description: 'Search and filter factory employees by name, token number, machine expertise, qualification (ITI / Diploma), employment type (Permanent / Casual), status, or unit.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Search string matching employee name or token number',
+        },
+        machine: {
+          type: 'string',
+          description: 'Filter by machine expertise (e.g. "700", "Winding", "Metalizing")',
+        },
+        qualification: {
+          type: 'string',
+          description: 'Filter by qualification: "ITI" or "Diploma"',
+        },
+        employmentType: {
+          type: 'string',
+          description: 'Filter by employment type: "Permanent" or "Casual"',
+        },
+        status: {
+          type: 'string',
+          description: 'Filter by status: "Active", "Pending Approval", "On Leave", "Inactive", or "All"',
+        },
+        unit: {
+          type: 'string',
+          description: 'Filter by plant unit: "Unit 1" or "Unit 2"',
         },
         limit: {
           type: 'number',
-          description: 'Number of recent punch records to return (default: 15)',
+          description: 'Maximum results to return (default 50)',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_today_attendance_roster',
+    description: 'Get live factory floor attendance status for today (or a specific date). Shows who is currently present inside the plant on shift, who has punched out, total hours worked, and who punched in late.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: {
+          type: 'string',
+          description: 'Optional date in YYYY-MM-DD format (defaults to today)',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_worker_attendance',
+    description: 'Retrieve real-time and historical punch-in and punch-out attendance records for any worker using their token number or name. Shows shift start, punch-in time, punch-out time, total worked hours, overtime (OT) hours, whether late, and geofence verification.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tokenNo: {
+          type: 'string',
+          description: 'The employee token number (e.g. "8356") or employee name',
+        },
+        limit: {
+          type: 'number',
+          description: 'Number of recent punch records to return (default: 20)',
         },
       },
       required: ['tokenNo'],
@@ -82,10 +120,33 @@ const TOOLS = [
   },
   {
     name: 'get_late_punches',
-    description: 'List all workers who punched in late, how many minutes late they were, the date/shift, and whether supervisor approval is pending.',
+    description: 'List all workers who punched in late, how many minutes late they were, the shift, and whether supervisor approval is pending.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        limit: {
+          type: 'number',
+          description: 'Maximum records to return (default: 30)',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_worker_salary_payroll',
+    description: 'Get official Keltron MPP EMS monthly salary slip & calculation. Shows days worked (General, Shift 1, 2, 3), daily basic rate, overtime hours & 2x OT earnings, shift allowances, gross pay, itemized deductions (canteen, festival advance, PF, professional tax, medical insurance), and net take-home salary. Accepts token number or employee name.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tokenNo: {
+          type: 'string',
+          description: 'Employee token number (e.g. "8356") or name',
+        },
+        month: {
+          type: 'string',
+          description: 'Billing cycle month (format: "YYYY-MM", e.g. "2026-10", or "current")',
+        },
+      },
+      required: ['tokenNo'],
     },
   },
   {
@@ -96,7 +157,7 @@ const TOOLS = [
       properties: {
         operatorToken: {
           type: 'string',
-          description: 'Filter logs by operator token number (e.g. "8356")',
+          description: 'Filter logs by operator token number (e.g. "8356") or name',
         },
         machineId: {
           type: 'string',
@@ -110,44 +171,50 @@ const TOOLS = [
           type: 'string',
           description: 'Filter by quality status: "Approved", "Pending Approval", "Rejected", "Needs Correction"',
         },
+        limit: {
+          type: 'number',
+          description: 'Maximum logs to return (default: 30)',
+        },
       },
     },
   },
   {
-    name: 'get_worker_salary_payroll',
-    description: 'Get monthly salary breakdown, normal worked hours, overtime hours, gross salary, deductions, and net salary for any billing cycle (26th of previous month to 25th of current month).',
+    name: 'get_shift_schedules',
+    description: 'Get current published shift schedule notices, shift in-charges, and machine allocations showing which operators are assigned to which machines across Shift 1, Shift 2, Shift 3, and General Shift.',
     inputSchema: {
       type: 'object',
       properties: {
         tokenNo: {
           type: 'string',
-          description: 'Employee token number (e.g. "8356")',
+          description: 'Optional filter by employee token number',
         },
-        cycleId: {
+        machineId: {
           type: 'string',
-          description: 'Billing cycle ID or "current" (default: "current")',
+          description: 'Optional filter by machine ID',
         },
       },
-      required: ['tokenNo'],
     },
   },
   {
-    name: 'get_employee_profile',
-    description: 'Look up employee profile: full name, token number, department, designation, unit (Unit 1 / Unit 2), active status, and contact info.',
+    name: 'get_maintenance_alerts',
+    description: 'Get preventive maintenance and cleaning alerts for MPP machines (Central Cleaning for Metalizing every 2 weeks, General Machine Cleaning every 1 month), including next due date, overdue status, who requested, and approval status.',
     inputSchema: {
       type: 'object',
       properties: {
-        tokenNo: {
+        machineId: {
           type: 'string',
-          description: 'Employee token number (e.g. "8356")',
+          description: 'Optional machine ID filter (e.g. "700", "765(1)")',
+        },
+        status: {
+          type: 'string',
+          description: 'Filter by alert status: "Pending", "Pending Approval", "Overdue", "Completed", "Rejected", or "All"',
         },
       },
-      required: ['tokenNo'],
     },
   },
   {
     name: 'list_all_employees',
-    description: 'Get directory list of all registered workers, supervisors, and admins with their token numbers, names, departments, and roles.',
+    description: 'Get comprehensive directory of all registered factory workers, supervisors, and admins with token numbers, names, qualifications, daily rates, basic salaries, machine expertise, unit, and status.',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -155,117 +222,99 @@ const TOOLS = [
   },
   {
     name: 'list_mpp_machines',
-    description: 'List all 12 production machines in Keltron MPP plant (Unit 1 & Unit 2) with IDs, machine types (Winding, Assembly, Zinc Spray, Sorting, Testing).',
+    description: 'List all production machines in Keltron MPP plant (Unit 1 & Unit 2) with operational status, machine type/category, staff requirements, and last cleaned dates.',
     inputSchema: {
       type: 'object',
       properties: {},
     },
   },
+  {
+    name: 'query_ems_data',
+    description: 'Universal direct MongoDB query tool allowing unrestricted read access to any collection in the Keltron EMS database. Collections: "employees", "attendance", "machine_logs", "machines", "shifts", "payroll_records", "payroll_deductions", "maintenance", "users". Supports custom filter, sort, projection, and limit.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        collection: {
+          type: 'string',
+          description: 'Target collection name ("employees", "attendance", "machine_logs", "machines", "shifts", "payroll_records", "payroll_deductions", "maintenance", "users")',
+        },
+        filter: {
+          type: 'object',
+          description: 'MongoDB query filter object (e.g. {"status": "Pending Approval"} or {"isLate": true})',
+        },
+        sort: {
+          type: 'object',
+          description: 'MongoDB sort object (e.g. {"createdAt": -1})',
+        },
+        limit: {
+          type: 'number',
+          description: 'Maximum documents to return (default 20, max 100)',
+        },
+        projection: {
+          type: 'string',
+          description: 'Optional space-separated list of fields to return',
+        },
+      },
+      required: ['collection'],
+    },
+  },
 ];
 
-// Handle MCP tool execution
-async function handleToolCall(name, args) {
-  try {
-    switch (name) {
-      case 'get_worker_attendance': {
-        const token = String(args.tokenNo || '').trim();
-        const res = await apiRequest(`/attendance/employee/${token}`);
-        if (Array.isArray(res)) {
-          const limit = args.limit || 15;
-          const records = res.slice(0, limit).map((r) => ({
-            date: r.date ? new Date(r.date).toDateString() : 'N/A',
-            shiftStart: r.shiftStartTime || 'N/A',
-            punchIn: r.punchIn ? new Date(r.punchIn).toLocaleTimeString() : 'Not Punched In',
-            punchOut: r.punchOut ? new Date(r.punchOut).toLocaleTimeString() : 'Not Punched Out',
-            workingHours: `${r.totalHours || 0} hrs`,
-            overtimeHours: `${r.overtimeHours || 0} hrs`,
-            isLate: r.isLate ? `Yes (${r.lateMinutes || 0} mins late)` : 'On Time',
-            status: r.status || 'Present',
-            geofencePunch: r.punchInLocation?.isGeofencedAutoPunch ? 'Verified (500m Plant Geofence)' : 'Manual',
-          }));
-          return { tokenNo: token, recordCount: records.length, records };
+// Helper: send tool execution to the backend MCP route
+function executeRemoteMcpTool(name, args = {}) {
+  return new Promise((resolve) => {
+    const postData = JSON.stringify({
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method: 'tools/call',
+      params: { name, arguments: args },
+    });
+
+    const parsed = new URL(`${API_BASE}/mcp`);
+    const options = {
+      hostname: parsed.hostname,
+      port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+      path: parsed.pathname,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(postData),
+      },
+    };
+
+    const protocol = parsed.protocol === 'https:' ? https : http;
+    const req = protocol.request(options, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try {
+          const parsedRes = JSON.parse(data);
+          if (parsedRes.result && parsedRes.result.content && parsedRes.result.content[0]) {
+            try {
+              resolve(JSON.parse(parsedRes.result.content[0].text));
+            } catch (e) {
+              resolve(parsedRes.result.content[0].text);
+            }
+          } else if (parsedRes.result) {
+            resolve(parsedRes.result);
+          } else if (parsedRes.error) {
+            resolve({ error: parsedRes.error.message || parsedRes.error });
+          } else {
+            resolve(parsedRes);
+          }
+        } catch (e) {
+          resolve({ error: 'Failed to parse MCP response', raw: data });
         }
-        return res;
-      }
+      });
+    });
 
-      case 'get_late_punches': {
-        const res = await apiRequest('/attendance/pending-late');
-        return res;
-      }
+    req.on('error', (err) => {
+      resolve({ error: err.message });
+    });
 
-      case 'get_machine_production_logs': {
-        const params = {};
-        if (args.operatorToken) params.operatorToken = args.operatorToken;
-        if (args.machineId) params.machineId = args.machineId;
-        if (args.date) params.date = args.date;
-        if (args.status) params.status = args.status;
-        const res = await apiRequest('/machine-logs', params);
-        if (Array.isArray(res)) {
-          const formatted = res.map((l) => ({
-            id: l._id,
-            date: l.date ? new Date(l.date).toDateString() : 'N/A',
-            shift: l.shift,
-            operator: `${l.operatorName} (Token #${l.operatorToken})`,
-            machine: `${l.machineName} (ID: ${l.machineId})`,
-            partNo: l.partNo,
-            rating: l.rating,
-            workOrderNo: l.workOrderNo,
-            routeCardNo: l.routeCardNo,
-            quantity: l.quantity,
-            qualityStatus: l.status,
-            supervisorNotes: l.supervisorNotes || 'None',
-            remarks: l.remarks || 'None',
-          }));
-          return { count: formatted.length, logs: formatted };
-        }
-        return res;
-      }
-
-      case 'get_worker_salary_payroll': {
-        const token = String(args.tokenNo || '').trim();
-        const cycle = args.cycleId || 'current';
-        const payroll = await apiRequest(`/payroll/calculate/${cycle}`);
-        if (payroll && Array.isArray(payroll.employees)) {
-          const emp = payroll.employees.find((e) => String(e.tokenNo) === token);
-          if (emp) return { cycle, workerSalary: emp };
-        }
-        return { message: `No payroll record found for Token #${token} in cycle ${cycle}`, payrollData: payroll };
-      }
-
-      case 'get_employee_profile': {
-        const token = String(args.tokenNo || '').trim();
-        return await apiRequest(`/employees/${token}`);
-      }
-
-      case 'list_all_employees': {
-        const res = await apiRequest('/employees');
-        if (Array.isArray(res)) {
-          return {
-            totalCount: res.length,
-            employees: res.map((e) => ({
-              tokenNo: e.tokenNo,
-              name: e.name,
-              department: e.department,
-              designation: e.designation,
-              unit: e.unit,
-              status: e.status,
-              role: e.role,
-            })),
-          };
-        }
-        return res;
-      }
-
-      case 'list_mpp_machines': {
-        return { totalMachines: MPP_MACHINES.length, machines: MPP_MACHINES };
-      }
-
-      default:
-        return { error: `Unknown tool: ${name}` };
-    }
-  } catch (err) {
-    return { error: err.message };
-  }
+    req.write(postData);
+    req.end();
+  });
 }
 
 // Process JSON-RPC request from stdin
@@ -289,7 +338,7 @@ async function processMessage(line) {
         capabilities: { tools: {} },
         serverInfo: {
           name: 'keltron-mpp-ems-mcp',
-          version: '1.0.0',
+          version: '2.0.0',
         },
       },
     };
@@ -313,7 +362,7 @@ async function processMessage(line) {
 
   if (method === 'tools/call') {
     const { name, arguments: args } = params || {};
-    const result = await handleToolCall(name, args || {});
+    const result = await executeRemoteMcpTool(name, args || {});
     const response = {
       jsonrpc: '2.0',
       id,
@@ -321,28 +370,16 @@ async function processMessage(line) {
         content: [
           {
             type: 'text',
-            text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+            text: JSON.stringify(result, null, 2),
           },
         ],
       },
     };
     process.stdout.write(JSON.stringify(response) + '\n');
-    return;
   }
-
-  // Fallback for unknown methods
-  const response = {
-    jsonrpc: '2.0',
-    id,
-    error: {
-      code: -32601,
-      message: `Method not found: ${method}`,
-    },
-  };
-  process.stdout.write(JSON.stringify(response) + '\n');
 }
 
-// Start stdio interface
+// Read lines from stdin
 const rl = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
@@ -351,8 +388,8 @@ const rl = readline.createInterface({
 
 rl.on('line', (line) => {
   processMessage(line).catch((err) => {
-    console.error('Error handling line:', err);
+    console.error('Fatal error in processMessage:', err);
   });
 });
 
-console.error('🚀 Keltron MPP EMS MCP Server running on stdio');
+console.error('🚀 Keltron MPP EMS MCP Server running on stdio (v2.0.0)');

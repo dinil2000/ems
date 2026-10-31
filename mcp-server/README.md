@@ -1,86 +1,55 @@
-# Keltron MPP EMS — MCP Server & ChatGPT Integration Guide
+# Keltron MPP EMS — MCP Server & ChatGPT Integration Guide (v2.0)
 
 ഈ ഗൈഡ് ഉപയോഗിച്ച് **ChatGPT**, **Claude Desktop**, **Cursor**, അല്ലെങ്കിൽ **Antigravity** എന്നിവയിലേക്ക് Keltron MPP EMS സിസ്റ്റം കണക്റ്റ് ചെയ്യാം.
 
-കണക്റ്റ് ചെയ്തുകഴിഞ്ഞാൽ ചാറ്റ് ജിപിടിയോട് ചോദിച്ചാൽ:
-- ഏത് വർക്കറുടെയും പഞ്ചിംഗ് ഹിസ്റ്ററി (Punch-In, Punch-Out, Working Hours, Overtime)
-- ആരാണ് ലേറ്റ് ആയി പഞ്ച് ചെയ്തത് (Late Minutes, Approval Status)
-- ഏതൊക്കെ മെഷീനുകളിലാണ് പ്രൊഡക്ഷൻ നടന്നത് (Part No, Rating, Work Order, Route Card, Quantity)
-- പ്രൊഡക്ഷന്റെ ക്വാളിറ്റി സ്റ്റാറ്റസ് (Approved, Rejected, Needs Correction, Remarks)
-- വർക്കറുടെ സാലറിയും ഓവർടൈം പേയും
-എല്ലാം ലൈവായി ചാറ്റിൽ ലഭ്യമാകും!
+ഇപ്പോൾ എംസിപി സെർവറിലേക്ക് **എല്ലാ തരത്തിലുള്ള ആക്സസും (Full Unrestricted Access)** നൽകിയിട്ടുണ്ട്. ചാറ്റ് ജിപിടിയോട് ചോദിച്ചാൽ:
+1. **ഏതൊരു വർക്കറുടെയും ഫുൾ 360° വിവരങ്ങൾ (`get_employee_full_details`)**:
+   - പേര്, ടോക്കൺ നമ്പർ, ക്വാളിഫിക്കേഷൻ (ITI/Diploma), എക്സ്പീരിയൻസ്
+   - ബേസിക് സാലറി, പ്രതിദിന റേറ്റ് (Daily Rate ₹825.94)
+   - മെഷീൻ എക്സ്പെർട്ടൈസ് (ഏതൊക്കെ മെഷീനുകൾ പ്രവർത്തിപ്പിക്കാം)
+   - ഇന്നത്തെ ലൈവ് സ്റ്റാറ്റസ് (ഇന്ന് പഞ്ച് ചെയ്തോ? ഇപ്പോൾ ഫാക്ടറിക്കുള്ളിൽ ഉണ്ടോ? പഞ്ച് ഇൻ/ഔട്ട് സമയം)
+   - ഈ ആഴ്ചയിലെ ഷിഫ്റ്റും മെഷീൻ അലോക്കേഷനും
+   - ഈ മാസത്തെ സമ്പൂർണ്ണ സാലറി സ്ലിപ്പ് (വർക്ക് ചെയ്ത ദിവസങ്ങൾ, ഷിഫ്റ്റ് അലവൻസുകൾ, ഓവർടൈം, കാന്റീൻ, പി.എഫ്, ഫെസ്റ്റിവൽ അഡ്വാൻസ് തുടങ്ങിയ കിഴിവുകൾ, നെറ്റ് സാലറി)
+   - അവസാനം വർക്ക് ചെയ്ത പ്രൊഡക്ഷൻ ലോഗുകളും ക്വാളിറ്റി സ്റ്റാറ്റസും
+   - മെയിന്റനൻസ് / ക്ലീനിംഗ് അലേർട്ടുകൾ
+2. **ഏത് ക്രൈറ്റീരിയ വഴിയും എംപ്ലോയിസിനെ സെർച്ച് ചെയ്യാം (`search_employees`)**:
+   - പേര്, ടോക്കൺ നമ്പർ, ക്വാളിഫിക്കേഷൻ, മെഷീൻ, പെർമനന്റ്/കാഷ്വൽ, യൂണിറ്റ് (Unit 1 / Unit 2), സ്റ്റാറ്റസ്
+3. **ഇന്നത്തെ ഫാക്ടറി ലൈവ് അറ്റൻഡൻസ് റോസ്റ്റർ (`get_today_attendance_roster`)**:
+   - ഇന്ന് എത്ര പേർ ഹാജരുണ്ട്, ഇപ്പോൾ എത്ര പേർ ഷിഫ്റ്റിൽ ജോലി ചെയ്യുന്നു, എത്ര പേർ പഞ്ച് ഔട്ട് ചെയ്തു, ആരെങ്കിലും ലേറ്റ് ആയോ
+4. **മെഷീൻ പ്രൊഡക്ഷൻ ലോഗുകൾ (`get_machine_production_logs`)**:
+   - പാർട്ട് നമ്പർ, റേറ്റിംഗ് (10uF 400V), വർക്ക് ഓർഡർ, റൂട്ട് കാർഡ്, ക്വാണ്ടിറ്റി, ക്വാളിറ്റി അപ്രൂവൽ
+5. **ഷിഫ്റ്റ് റോസ്റ്ററുകൾ (`get_shift_schedules`)**:
+   - ഷിഫ്റ്റ് 1, 2, 3, ജനറൽ ഷിഫ്റ്റ് ഇൻ-ചാർജുമാരും മെഷീൻ അലോക്കേഷനുകളും
+6. **യൂണിവേഴ്സൽ ഡാറ്റാബേസ് ക്വറി (`query_ems_data`)**:
+   - ChatGPT-ക്ക് ഡാറ്റാബേസിലെ ഏത് കളക്ഷനും (employees, attendance, machine_logs, shifts, payroll, maintenance, users) ഇഷ്ടാനുസരണം ഫിൽട്ടർ ചെയ്തു ചോദിക്കാം!
 
 ---
 
-## ഓപ്ഷൻ 1: ChatGPT-യിൽ കണക്റ്റ് ചെയ്യുന്ന വിധം (ഏറ്റവും എളുപ്പമുള്ള വഴി)
+## കണക്റ്റ് ചെയ്യുന്ന വിധം:
 
-ChatGPT Plus / Team / Enterprise അക്കൗണ്ട് ഉള്ളവർക്ക് **Custom GPT Action** വഴി 2 മിനിറ്റിനുള്ളിൽ ഇത് സെറ്റ് ചെയ്യാം:
+### ഓപ്ഷൻ 1: ChatGPT Desktop / Web (MCP Server കണക്ഷൻ)
+ChatGPT-യിൽ **Apps & Connectors** അല്ലെങ്കിൽ **Plugins** തുറന്ന്:
+- **Server URL:** `https://mppems.vercel.app/api/mcp`
+- **Authentication:** `No authentication`
+- **Create** ക്ലിക്ക് ചെയ്യുക!
 
-### സ്റ്റെപ്പുകൾ:
-1. ബ്രൗസറിൽ [chatgpt.com](https://chatgpt.com)-ൽ ലോഗിൻ ചെയ്യുക.
-2. ഇടത് വശത്തെ മെനുവിൽ നിന്ന് **Explore GPTs** ക്ലിക്ക് ചെയ്യുക.
-3. മുകളിൽ വലതുവശത്തുള്ള **+ Create** ബട്ടൺ അമർത്തുക.
-4. **Configure** ടാബിലേക്ക് മാറുക:
-   - **Name**: `Keltron MPP EMS Assistant`
-   - **Description**: `Keltron Component Complex Limited - Factory Attendance, Machine Logs, Quality & Payroll Assistant`
-   - **Instructions**:
-     ```text
-     You are the official AI Assistant for Keltron Component Complex Limited (MPP Section), Mangattuparamba, Kannur.
-     You have real-time access to the Keltron EMS API through actions.
-     You can answer questions about:
-     1. Worker attendance, punch-in, punch-out, shift timings, overtime, and plant geofence verification.
-     2. Late punch-ins and pending supervisor approvals.
-     3. Machine production log book entries, part numbers, ratings (e.g. 10uF 400V), work order numbers, route card numbers, produced quantities, and quality inspection statuses.
-     4. Worker salary, overtime hours, deductions, and payroll calculations.
-     5. Plant machine lists and employee profiles.
-     Always format responses clearly with markdown tables when listing multiple records.
-     Respond in Malayalam or English based on the user's language.
-     ```
-5. താഴേക്ക് സ്ക്രോൾ ചെയ്ത് **Actions** എന്നതിൽ **Create new action** ക്ലിക്ക് ചെയ്യുക.
-6. **Schema** എന്ന ബോക്സിൽ ഈ പ്രൊജക്റ്റിലെ [`mcp-server/openapi-chatgpt.json`](./openapi-chatgpt.json)-ലെ കോഡ് കോപ്പി ചെയ്ത് പേസ്റ്റ് ചെയ്യുക.
-7. മുകളിൽ വലതുവശത്തുള്ള **Save / Create** ക്ലിക്ക് ചെയ്യുക (Only me അല്ലെങ്കിൽ Anyone with a link സെലക്ട് ചെയ്യാം).
-
-🎉 **കഴിഞ്ഞു!** ഇനി നിങ്ങളുടെ ChatGPT-യോട് ചോദിക്കാം:
-- *"ടോക്കൺ 8356-ന്റെ ഈ മാസത്തെ പഞ്ചിംഗ് ഹിസ്റ്ററി കാണിക്കൂ"*
-- *"മെഷീൻ 700-ൽ ഇന്ന് എന്തൊക്കെ പ്രൊഡക്ഷൻ നടന്നു? ക്വാളിറ്റി അപ്രൂവ് ചെയ്തോ?"*
-- *"ഇന്ന് ആരെങ്കിലും ലേറ്റ് ആയി പഞ്ച് ചെയ്തിട്ടുണ്ടോ?"*
-- *"ടോക്കൺ 8356-ന്റെ കഴിഞ്ഞ ഷിഫ്റ്റിലെ ലോഗ് ഡീറ്റെയിൽസ് എന്തൊക്കെയാണ്?"*
+### ഓപ്ഷൻ 2: ChatGPT Explore GPTs (Actions വഴി)
+1. ബ്രൗസറിൽ [chatgpt.com](https://chatgpt.com) തുറക്കുക.
+2. **Explore GPTs** ➡️ **+ Create** ➡️ **Configure** ടാബ് എടുക്കുക.
+3. താഴെ **Actions** ➡️ **Create new action** എടുക്കുക.
+4. **Import from URL** ക്ലിക്ക് ചെയ്ത് താഴെയുള്ള ലിങ്ക് നൽകുക:
+   ```text
+   https://mppems.vercel.app/api/openapi.json
+   ```
+5. Authentication **None** ആയി വെച്ച് Save ചെയ്യുക!
 
 ---
 
-## ഓപ്ഷൻ 2: Claude Desktop / Cursor / Antigravity (Local MCP Server)
-
-Claude Desktop അല്ലെങ്കിൽ Cursor ഉപയോഗിക്കുന്നവർക്ക് ലോക്കൽ MCP Server ആയി റൺ ചെയ്യാം:
-
-### 1. Claude Desktop Configuration:
-`%APPDATA%\Claude\claude_desktop_config.json` തുറന്ന് താഴെ പറയുന്ന കോൺഫിഗറേഷൻ ചേർക്കുക:
-
-```json
-{
-  "mcpServers": {
-    "keltron-ems": {
-      "command": "node",
-      "args": ["d:/antigravity/ems/mcp-server/index.js"],
-      "env": {
-        "KELTRON_API_URL": "https://mppems.vercel.app/api"
-      }
-    }
-  }
-}
-```
-
-Claude Desktop റീസ്റ്റാർട്ട് ചെയ്താൽ താഴെ പറയുന്ന 7 ടൂളുകൾ തനിയെ ലഭ്യമാകും:
-1. `get_worker_attendance`: തത്സമയ പഞ്ച് ഹിസ്റ്ററി.
-2. `get_late_punches`: ലേറ്റ് പഞ്ച് ലിസ്റ്റ്.
-3. `get_machine_production_logs`: മെഷീൻ, പാർട്ട് നമ്പർ, റേറ്റിംഗ്, ക്വാണ്ടിറ്റി, ക്വാളിറ്റി സ്റ്റാറ്റസ്.
-4. `get_worker_salary_payroll`: സാലറിയും ഒ.ടിയും.
-5. `get_employee_profile`: വർക്കറുടെ പ്രൊഫൈൽ.
-6. `list_all_employees`: എല്ലാ വർക്കർമാരുടെയും ലിസ്റ്റ്.
-7. `list_mpp_machines`: 12 MPP മെഷീനുകളുടെ ലിസ്റ്റ്.
-
----
-
-## ലഭ്യമായ വിവരങ്ങൾ (Data Available in AI):
-- **പഞ്ചിംഗ്:** Punch In ടൈം, Punch Out ടൈം, വർക്ക് ചെയ്ത മണിക്കൂറുകൾ (7.5 hrs), ഓവർടൈം (OT), ലേറ്റ് ആയോ (Late Minutes), 500m ജിയോഫെൻസ് വെരിഫിക്കേഷൻ.
-- **മെഷീൻ ക്വാളിറ്റി ലോഗ്:** ഓപ്പറേറ്റർ ടോക്കൺ, മെഷീൻ ID (700, 705, 710...), പാർട്ട് നമ്പർ (P.No.), റേറ്റിംഗ് (Rating), വർക്ക് ഓർഡർ (W.O. No.), റൂട്ട് കാർഡ് (R.C. No.), നിർമ്മിച്ച ക്വാണ്ടിറ്റി, ക്വാളിറ്റി സ്റ്റാറ്റസ് (Approved / Rejected / Needs Correction), സൂപ്പർവൈസറുടെ റിമാർക്സ്.
-- **സാലറി:** ബില്ലിംഗ് സൈക്കിൾ (26-ാം തീയതി മുതൽ 25-ാം തീയതി വരെ), വർക്കിംഗ് അവേഴ്സ്, ഒ.ടി അവേഴ്സ്, ഗ്രോസ് സാലറി, നെറ്റ് സാലറി.
+## 💬 ChatGPT-യോട് ചോദിക്കാവുന്ന ചില ഉദാഹരണങ്ങൾ:
+- *"Dinil Das (8356)-ന്റെ ഫുൾ ഡീറ്റെയിൽസ് എടുത്തു തരൂ"*
+- *"ടോക്കൺ 8356 ഇന്ന് ഫാക്ടറിയിൽ എത്തിയിട്ടുണ്ടോ? ഇപ്പോൾ ഷിഫ്റ്റിലാണോ?"*
+- *"8356-ന്റെ ഈ മാസത്തെ ഔദ്യോഗിക പേസ്ലിപ്പും കട്ടിംഗുകളും എത്രയാണ്?"*
+- *"മെഷീൻ 700 പ്രവർത്തിപ്പിക്കാൻ അറിയുന്ന ഡിപ്ലോമയുള്ള വർക്കർമാർ ആരെല്ലാമാണ്?"*
+- *"ഇന്ന് ഫാക്ടറിയിൽ ആരൊക്കെയാണ് പ്രസന്റ് ആയിട്ടുള്ളത്?"*
+- *"കഴിഞ്ഞ ഷിഫ്റ്റിൽ റിജക്റ്റ് ആയ മെഷീൻ ലോഗുകൾ ഏതൊക്കെയാണ്?"*
+- *"ഈ ആഴ്ചത്തെ ഷിഫ്റ്റ് 1 ഇൻ-ചാർജ്ജ് ആരാണ്? ഏതൊക്കെ മെഷീനുകളിലാണ് ആളുകളെ ഇട്ടിരിക്കുന്നത്?"*
