@@ -22,7 +22,6 @@ import {
   syncAlarmState,
   scheduleDailyShiftAlarms,
   ensureBackgroundLocationRunning,
-  rescheduleAlarmForTomorrow,
   BACKGROUND_LOCATION_TASK,
 } from './shiftAlarmManager';
 
@@ -64,9 +63,6 @@ export const handleShiftAlarmWakeup = async (action) => {
   try {
     console.log(`⏰ [Alarm Wakeup Engine] Processing alarm action: ${action}`);
     await ensureBackgroundLocationRunning().catch(() => {});
-    if (rescheduleAlarmForTomorrow) {
-      await rescheduleAlarmForTomorrow(action).catch(() => {});
-    }
 
     const isArrivalOrStart = action.includes('arrival') || action.includes('start') || action.includes('morning') || action.includes('afternoon');
     const isEndOrGrace = action.includes('end') || action.includes('grace') || action.includes('evening') || action.includes('night');
@@ -375,15 +371,13 @@ TaskManager.defineTask(BACKGROUND_LOCATION_TASK, async ({ data, error }) => {
         await AsyncStorage.setItem('ems_outside_consecutive_count', '0');
         await performBackgroundAutoPunch(true, lat, lng);
       } else if (dist >= 750) {
-        // CLEARLY OUTSIDE (> 750m) -> Punch out immediately on 1st reading
-        await AsyncStorage.removeItem('ems_last_auto_action');
+        // CLEARLY OUTSIDE (> 750m) -> Trigger punch out (still respecting cooldown guard)
         await AsyncStorage.setItem('ems_outside_consecutive_count', '3');
         await performBackgroundAutoPunch(false, lat, lng);
       } else if (dist >= KELTRON_KANNUR_GEOFENCE.exitRadius) {
         // BUFFER OUTSIDE (650m - 750m) -> Require 2 consecutive readings
-        await AsyncStorage.removeItem('ems_last_auto_action');
         const countStr = (await AsyncStorage.getItem('ems_outside_consecutive_count')) || '0';
-        const newCount = parseInt(countStr) + 1;
+        const newCount = parseInt(countStr, 10) + 1;
         await AsyncStorage.setItem('ems_outside_consecutive_count', String(newCount));
 
         if (newCount >= 2) {
@@ -459,7 +453,6 @@ export const setupGeofenceTracking = async () => {
   try {
     await setupNotificationChannel().catch(() => {});
     await scheduleDailyShiftAlarms().catch(() => {});
-    await registerAlarmNotificationTask().catch(() => {});
 
     // Safely check without popping modal dialogs during initial app startup
     const fg = await Location.getForegroundPermissionsAsync().catch(() => ({ status: 'undetermined' }));
@@ -472,14 +465,15 @@ export const setupGeofenceTracking = async () => {
       return { success: false, message: 'Background location not yet granted.' };
     }
 
-    // Both granted -> start geofencing and background service
+    // Both granted -> start geofencing (if not already running) and background service
     if (await TaskManager.isTaskDefined(GEOFENCE_TASK_NAME)) {
       try {
         const isRunning = await Location.hasStartedGeofencingAsync(GEOFENCE_TASK_NAME).catch(() => false);
-        if (isRunning) await Location.stopGeofencingAsync(GEOFENCE_TASK_NAME).catch(() => {});
-        await Location.startGeofencingAsync(GEOFENCE_TASK_NAME, [KELTRON_KANNUR_GEOFENCE]).catch((geoErr) => {
-          console.log('[Geofence] startGeofencingAsync safe catch:', geoErr.message);
-        });
+        if (!isRunning) {
+          await Location.startGeofencingAsync(GEOFENCE_TASK_NAME, [KELTRON_KANNUR_GEOFENCE]).catch((geoErr) => {
+            console.log('[Geofence] startGeofencingAsync safe catch:', geoErr.message);
+          });
+        }
       } catch (e) {
         console.log('[Geofence] Geofence task error:', e.message);
       }

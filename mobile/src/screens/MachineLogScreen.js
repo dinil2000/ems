@@ -118,7 +118,6 @@ export default function MachineLogScreen({ user, onBack }) {
 
     setActionLoading(true);
     try {
-      const urls = await getApiUrlList();
       let res = null;
 
       const payload = {

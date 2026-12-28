@@ -75,6 +75,11 @@ export const apiCallWithFailover = async (method, path, data = null, options = {
       }
     } catch (err) {
       lastErr = err;
+      // Do NOT retry fallback URLs (dead LAN/localhost) when a server responded with a 4xx error
+      // (e.g. invalid credentials / validation error). Return the real error immediately.
+      if (err?.response && err.response.status >= 400 && err.response.status < 500) {
+        throw err;
+      }
     }
   }
 

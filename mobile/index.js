@@ -28,6 +28,7 @@ import './src/utils/geofence';
 // 2. Now register the React root component with RootErrorBoundary
 import React from 'react';
 import { View, Text, TouchableOpacity } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { registerRootComponent } from 'expo';
 import App from './App';
 
@@ -54,10 +55,19 @@ class RootErrorBoundary extends React.Component {
             {this.state.error?.message || 'A startup issue was detected and safely intercepted.'}
           </Text>
           <TouchableOpacity
-            style={{ backgroundColor: '#0284c7', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8 }}
+            style={{ backgroundColor: '#0284c7', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8, marginBottom: 12 }}
             onPress={() => this.setState({ hasError: false, error: null })}
           >
             <Text style={{ color: '#ffffff', fontWeight: 'bold' }}>🔄 Restart Application</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={{ backgroundColor: '#334155', paddingVertical: 10, paddingHorizontal: 20, borderRadius: 8, borderWidth: 1, borderColor: '#475569' }}
+            onPress={async () => {
+              await AsyncStorage.multiRemove(['ems_token', 'ems_user', 'ems_active_api_url']).catch(() => {});
+              this.setState({ hasError: false, error: null });
+            }}
+          >
+            <Text style={{ color: '#e2e8f0', fontWeight: '600' }}>🔑 Reset Session & Go to Login</Text>
           </TouchableOpacity>
         </View>
       );

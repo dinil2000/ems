@@ -71,6 +71,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
   const isPunchingInProgressRef = useRef(false);
   const lastPunchTypeRef = useRef(null);
   const lastPunchTimeRef = useRef(0);
+  const lastResumeCheckRef = useRef(Date.now());
 
   const checkBgPermission = async () => {
     try {
@@ -320,6 +321,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
   }, [autoPunchEnabled, attendance]);
 
   const fetchStatus = async () => {
+    if (!user?.employeeToken) return;
     try {
       const res = await apiGet(`/attendance/employee/${user.employeeToken}?limit=5`);
       if (res && res.data && res.data.length > 0) {
@@ -345,10 +347,14 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
     fetchStatus();
   }, []);
 
-  // Self-healing AppState change listener: revive foreground service & refresh status when app is foregrounded
+  // Self-healing AppState change listener: revive foreground service & refresh status when app returns from background
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState === 'active') {
+        const now = Date.now();
+        // Debounce resume checks so initial mount and rapid app switches don't race
+        if (now - lastResumeCheckRef.current < 15000) return;
+        lastResumeCheckRef.current = now;
         fetchStatus();
         ensureBackgroundLocationRunning().catch(() => {});
         scheduleDailyShiftAlarms().catch(() => {});
@@ -359,7 +365,7 @@ export default function HomeScreen({ user, onLogout, onNavigate }) {
         subscription.remove();
       } catch (e) {}
     };
-  }, []);
+  }, [user?.employeeToken]);
 
   const handleRefresh = async () => {
     setRefreshing(true);

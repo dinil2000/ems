@@ -40,11 +40,22 @@ class ErrorBoundary extends React.Component {
             {this.state.error?.message || 'A temporary screen error occurred.'}
           </Text>
           <TouchableOpacity
-            style={{ backgroundColor: '#0284c7', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8 }}
+            style={{ backgroundColor: '#0284c7', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 8, marginBottom: 12 }}
             onPress={() => this.setState({ hasError: false, error: null })}
           >
             <Text style={{ color: '#ffffff', fontWeight: 'bold' }}>🔄 Reload Dashboard</Text>
           </TouchableOpacity>
+          {this.props.onResetToLogin && (
+            <TouchableOpacity
+              style={{ backgroundColor: '#334155', paddingVertical: 10, paddingHorizontal: 20, borderRadius: 8, borderWidth: 1, borderColor: '#475569' }}
+              onPress={() => {
+                this.setState({ hasError: false, error: null });
+                this.props.onResetToLogin();
+              }}
+            >
+              <Text style={{ color: '#e2e8f0', fontWeight: '600' }}>🔑 Reset & Open Login</Text>
+            </TouchableOpacity>
+          )}
         </View>
       );
     }
@@ -85,20 +96,37 @@ export default function App() {
   }, [updateInfo]);
 
   useEffect(() => {
+    let isMounted = true;
+    const safetyTimer = setTimeout(() => {
+      if (isMounted) setLoading(false);
+    }, 3000);
+
     const checkSession = async () => {
       try {
         const savedUser = await AsyncStorage.getItem('ems_user');
         const savedToken = await AsyncStorage.getItem('ems_token');
         if (savedUser && savedToken) {
-          setUser(JSON.parse(savedUser));
+          const parsedUser = JSON.parse(savedUser);
+          if (parsedUser && typeof parsedUser === 'object' && parsedUser.employeeToken) {
+            if (isMounted) setUser(parsedUser);
+          } else {
+            await AsyncStorage.multiRemove(['ems_token', 'ems_user']).catch(() => {});
+          }
         }
       } catch (e) {
         console.error('Session restoration error:', e);
+        await AsyncStorage.multiRemove(['ems_token', 'ems_user']).catch(() => {});
       } finally {
-        setLoading(false);
+        clearTimeout(safetyTimer);
+        if (isMounted) setLoading(false);
       }
     };
     checkSession();
+
+    return () => {
+      isMounted = false;
+      clearTimeout(safetyTimer);
+    };
   }, []);
 
   // Hardware Back Button Event Listener for Android
@@ -125,8 +153,14 @@ export default function App() {
   }, [currentScreen]);
 
   const handleLogout = async () => {
-    await AsyncStorage.removeItem('ems_token');
-    await AsyncStorage.removeItem('ems_user');
+    try {
+      await AsyncStorage.multiRemove([
+        'ems_token',
+        'ems_user',
+        'ems_is_on_shift',
+        'ems_outside_consecutive_count',
+      ]);
+    } catch (e) {}
     setUser(null);
     setCurrentScreen('home');
   };
@@ -226,7 +260,7 @@ export default function App() {
 
       {/* Screen Views */}
       <View style={{ flex: 1 }}>
-        <ErrorBoundary>
+        <ErrorBoundary onResetToLogin={handleLogout}>
           {currentScreen === 'home' && (
             <HomeScreen
               user={user}

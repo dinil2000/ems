@@ -12,7 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 export const SHIFT_PRESETS = [
   {
@@ -186,8 +186,12 @@ export const evaluateShiftWindow = (shift, isCurrentlyOnShift, now = new Date())
   }
 };
 
+let isStartingLocationService = false;
+
 // ── Ensure Persistent Background Location Service is Running Safely ────────
 export const ensureBackgroundLocationRunning = async () => {
+  if (isStartingLocationService) return;
+  isStartingLocationService = true;
   try {
     const isDefined = await TaskManager.isTaskDefined(BACKGROUND_LOCATION_TASK);
     if (!isDefined) return;
@@ -206,6 +210,14 @@ export const ensureBackgroundLocationRunning = async () => {
 
     const isRunning = await Location.hasStartedLocationUpdatesAsync(BACKGROUND_LOCATION_TASK).catch(() => false);
     if (!isRunning) {
+      // On Android 14+, starting a new location foregroundService from the background
+      // can throw a native ForegroundServiceStartNotAllowedException that crashes the process.
+      // Only start it while the app is actively in the foreground.
+      if (Platform.OS === 'android' && AppState.currentState !== 'active') {
+        console.log('[Attendance Engine] Deferring foreground location service start until app is active.');
+        return;
+      }
+
       console.log('🚀 [Attendance Engine] Starting Native 24/7 Foreground Location Service');
       await Location.startLocationUpdatesAsync(BACKGROUND_LOCATION_TASK, {
         accuracy: Location.Accuracy.Balanced,
@@ -225,6 +237,8 @@ export const ensureBackgroundLocationRunning = async () => {
     }
   } catch (err) {
     console.log('[Attendance Engine] Error ensuring service runs:', err.message);
+  } finally {
+    isStartingLocationService = false;
   }
 };
 
@@ -362,7 +376,7 @@ export const ALL_SHIFT_ALARMS = [
   },
 ];
 
-// Helper: compute exact upcoming Date for an alarm to force Android AlarmManager setExactAndAllowWhileIdle()
+// Helper: compute exact upcoming Date (kept for backward-compatible exports)
 export const getNextAlarmOccurrence = (hour, minute) => {
   const now = new Date();
   const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0, 0);
@@ -372,12 +386,11 @@ export const getNextAlarmOccurrence = (hour, minute) => {
   return target;
 };
 
-// Reschedule next exact occurrence after an alarm fires
+// Kept for backward compatibility; DailyTrigger alarms repeat natively on Android
 export const rescheduleAlarmForTomorrow = async (alarmId) => {
   try {
     const alarm = ALL_SHIFT_ALARMS.find((a) => a.id === alarmId);
     if (!alarm) return;
-    const nextDate = getNextAlarmOccurrence(alarm.hour, alarm.minute);
     await Notifications.scheduleNotificationAsync({
       identifier: alarm.id,
       content: {
@@ -388,18 +401,29 @@ export const rescheduleAlarmForTomorrow = async (alarmId) => {
         data: { action: alarm.id },
       },
       trigger: {
-        date: nextDate,
+        hour: alarm.hour,
+        minute: alarm.minute,
+        repeats: true,
         channelId: ALARM_CHANNEL_ID,
       },
     }).catch(() => {});
   } catch (e) {}
 };
 
+const ALARMS_SCHEMA_KEY = 'ems_alarms_schema_version';
+const ALARMS_SCHEMA_VERSION = 'daily_v20';
+let isSchedulingAlarms = false;
+let hasVerifiedAlarmsThisSession = false;
+
 // ── Schedule Daily Android Alarm Reminder Notifications ────────────────
-// Configures 16 deterministic exact alarms across all 4 shifts:
-// Uses concrete Date triggers so Android OS uses setExactAndAllowWhileIdle()
-// which guarantees on-time wakeup even in deep Doze mode without delays!
-export const scheduleDailyShiftAlarms = async () => {
+// Configures 16 deterministic repeating daily alarms across all 4 shifts.
+// In expo-notifications Android native code (ExpoSchedulingDelegate),
+// DailyTrigger uses setExactAndAllowWhileIdle() (when exact alarm access is available)
+// AND automatically reschedules the next day natively without needing JS to wake up.
+export const scheduleDailyShiftAlarms = async (force = false) => {
+  if (isSchedulingAlarms) return;
+  if (!force && hasVerifiedAlarmsThisSession) return;
+  isSchedulingAlarms = true;
   try {
     const notifPerm = await Notifications.getPermissionsAsync().catch(() => ({ status: 'undetermined' }));
     if (notifPerm?.status !== 'granted') {
@@ -408,8 +432,20 @@ export const scheduleDailyShiftAlarms = async () => {
 
     await setupAlarmChannel();
 
+    const storedSchema = await AsyncStorage.getItem(ALARMS_SCHEMA_KEY).catch(() => null);
+    const existing = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+    const hasAllDailyAlarms =
+      storedSchema === ALARMS_SCHEMA_VERSION &&
+      Array.isArray(existing) &&
+      existing.length >= ALL_SHIFT_ALARMS.length &&
+      ALL_SHIFT_ALARMS.every((alarm) => existing.some((req) => req?.identifier === alarm.id));
+
+    if (!force && hasAllDailyAlarms) {
+      hasVerifiedAlarmsThisSession = true;
+      return;
+    }
+
     for (const alarm of ALL_SHIFT_ALARMS) {
-      const targetDate = getNextAlarmOccurrence(alarm.hour, alarm.minute);
       await Notifications.scheduleNotificationAsync({
         identifier: alarm.id,
         content: {
@@ -420,14 +456,20 @@ export const scheduleDailyShiftAlarms = async () => {
           data: { action: alarm.id },
         },
         trigger: {
-          date: targetDate,
+          hour: alarm.hour,
+          minute: alarm.minute,
+          repeats: true,
           channelId: ALARM_CHANNEL_ID,
         },
       }).catch((err) => console.log('Alarm schedule error:', err.message));
     }
 
-    console.log('⏰ [Alarm Manager] All 16 daily shift alarms scheduled with exact Date triggers.');
+    await AsyncStorage.setItem(ALARMS_SCHEMA_KEY, ALARMS_SCHEMA_VERSION).catch(() => {});
+    hasVerifiedAlarmsThisSession = true;
+    console.log('⏰ [Alarm Manager] All 16 daily repeating shift alarms scheduled cleanly.');
   } catch (err) {
     console.log('[Alarm Manager] Error scheduling alarms:', err.message);
+  } finally {
+    isSchedulingAlarms = false;
   }
 };

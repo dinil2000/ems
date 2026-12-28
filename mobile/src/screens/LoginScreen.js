@@ -41,10 +41,14 @@ export default function LoginScreen({ onLoginSuccess }) {
 
   useEffect(() => {
     const loadCustomIp = async () => {
-      const savedIp = await AsyncStorage.getItem('ems_custom_api_url');
-      if (savedIp) {
-        setServerIp(savedIp);
-      } else {
+      try {
+        const savedIp = await AsyncStorage.getItem('ems_custom_api_url');
+        if (savedIp) {
+          setServerIp(savedIp);
+        } else {
+          setServerIp(VERCEL_CLOUD_API);
+        }
+      } catch (e) {
         setServerIp(VERCEL_CLOUD_API);
       }
     };
@@ -61,13 +65,17 @@ export default function LoginScreen({ onLoginSuccess }) {
     }
 
     setServerIp(formattedIp);
-    await AsyncStorage.setItem('ems_custom_api_url', formattedIp);
+    try {
+      await AsyncStorage.setItem('ems_custom_api_url', formattedIp);
+      await AsyncStorage.setItem('ems_active_api_url', formattedIp);
+    } catch (e) {}
     setShowServerConfig(false);
     Alert.alert('Cloud Server URL Saved', `Backend target set to:\n${formattedIp}`);
   };
 
   const handleLogin = async () => {
-    if (!tokenOrEmail || !password) {
+    const cleanTokenOrEmail = tokenOrEmail.trim();
+    if (!cleanTokenOrEmail || !password) {
       Alert.alert('Missing Fields', 'Please enter your Punch Token Number or Email and Password.');
       return;
     }
@@ -75,11 +83,11 @@ export default function LoginScreen({ onLoginSuccess }) {
     setLoading(true);
     try {
       const res = await apiPost('/auth/login', {
-        tokenOrEmail,
+        tokenOrEmail: cleanTokenOrEmail,
         password,
       }, { timeout: 10000 });
 
-      if (res && res.data) {
+      if (res && res.data && res.data.token && res.data.user) {
         const { token, user } = res.data;
         await AsyncStorage.setItem('ems_token', token);
         await AsyncStorage.setItem('ems_user', JSON.stringify(user));
@@ -87,13 +95,14 @@ export default function LoginScreen({ onLoginSuccess }) {
         onLoginSuccess(user);
       } else {
         setLoading(false);
-        Alert.alert('Login Error', 'Unable to connect to cloud server.');
+        Alert.alert('Login Error', 'Unexpected response from server. Please try again.');
       }
     } catch (err) {
       setLoading(false);
+      const serverMsg = err.response?.data?.message;
       Alert.alert(
-        'Login Error',
-        `Unable to connect to cloud server:\n${err.response?.data?.message || err.message}`
+        'Login Failed',
+        serverMsg || `Unable to connect to cloud server:\n${err.message}`
       );
     }
   };
@@ -237,6 +246,19 @@ export default function LoginScreen({ onLoginSuccess }) {
               />
               <TouchableOpacity style={styles.saveIpBtn} onPress={handleSaveServerIp}>
                 <Text style={styles.saveIpText}>Save Server Address</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.saveIpBtn, { backgroundColor: '#334155', marginTop: 6 }]}
+                onPress={async () => {
+                  setServerIp(VERCEL_CLOUD_API);
+                  try {
+                    await AsyncStorage.multiRemove(['ems_custom_api_url', 'ems_active_api_url']);
+                  } catch (e) {}
+                  setShowServerConfig(false);
+                  Alert.alert('Reset Complete', `Using default cloud backend:\n${VERCEL_CLOUD_API}`);
+                }}
+              >
+                <Text style={styles.saveIpText}>Reset to Default Cloud</Text>
               </TouchableOpacity>
             </View>
           )}
